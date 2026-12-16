@@ -1,0 +1,54 @@
+{
+  "name": "zlibwasm",
+  "version": "0.1.0",
+  "description": "Streaming inflate (zlib, raw deflate, gzip) in hand-written WebAssembly text: exact consumed-byte reporting, bounded steps, fixed 192 KiB memory, no imports.",
+  "license": "MIT",
+  "author": "Ivar Vong",
+  "type": "module",
+  "keywords": [
+    "zlib",
+    "inflate",
+    "deflate",
+    "gzip",
+    "wasm",
+    "webassembly",
+    "cloudflare-workers",
+    "durable-objects",
+    "streaming"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./inflate.wasm": "./build/inflate.simd.wasm",
+    "./inflate.scalar.wasm": "./build/inflate.wasm"
+  },
+  "files": [
+    "dist",
+    "build/inflate.simd.wasm",
+    "build/inflate.wasm",
+    "src",
+    "ts",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs && node build-ts.mjs && node scripts/types.mjs",
+    "test": "sh run-all.sh quick",
+    "test:full": "sh run-all.sh",
+    "bench": "node bench/bench.mjs",
+    "fetch-corpora": "sh scripts/fetch-corpora.sh",
+    "prepack": "npm run build"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "devDependencies": {
+    "binaryen": "^132.0.0",
+    "pako": "^3.0.3",
+    "typescript": "^5.9.3",
+    "wabt": "^1.0.39"
+  }
+}
