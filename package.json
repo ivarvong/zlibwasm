@@ -1,54 +1,55 @@
 {
   "name": "zlibwasm",
   "version": "0.1.0",
-  "description": "Streaming inflate (zlib, raw deflate, gzip) in hand-written WebAssembly text: exact consumed-byte reporting, bounded steps, fixed 192 KiB memory, no imports.",
+  "description": "Streaming inflate for zlib, gzip and raw deflate in hand-written WebAssembly: exact end of stream, bounded steps, fixed memory, no dependencies.",
   "license": "MIT",
   "author": "Ivar Vong",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivarvong/zlibwasm.git"
+  },
+  "bugs": "https://github.com/ivarvong/zlibwasm/issues",
   "type": "module",
   "keywords": [
-    "zlib",
     "inflate",
-    "deflate",
+    "zlib",
     "gzip",
+    "deflate",
+    "gunzip",
+    "decompression",
+    "streaming",
     "wasm",
     "webassembly",
-    "cloudflare-workers",
-    "durable-objects",
-    "streaming"
+    "wat",
+    "cloudflare-workers"
   ],
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.mts",
-      "default": "./dist/index.mjs"
+      "types": "./lib/index.d.ts",
+      "workerd": "./lib/workerd.js",
+      "default": "./lib/index.js"
     },
-    "./inflate.wasm": "./build/inflate.simd.wasm",
-    "./inflate.scalar.wasm": "./build/inflate.wasm"
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist",
-    "build/inflate.simd.wasm",
-    "build/inflate.wasm",
+    "lib",
     "src",
-    "ts",
-    "README.md",
-    "LICENSE",
-    "SECURITY.md"
+    "tools",
+    "build.js"
+  ],
+  "sideEffects": [
+    "./lib/index.js",
+    "./lib/workerd.js"
   ],
   "scripts": {
-    "build": "node build.mjs && node build-ts.mjs && node scripts/types.mjs",
-    "test": "sh run-all.sh quick",
-    "test:full": "sh run-all.sh",
-    "bench": "node bench/bench.mjs",
-    "fetch-corpora": "sh scripts/fetch-corpora.sh",
-    "prepack": "npm run build"
+    "build": "node build.js",
+    "test": "node build.js --check && node --test",
+    "fuzz": "node tests/fuzz.js",
+    "bench": "node bench/bench.js"
   },
   "engines": {
-    "node": ">=22.6"
-  },
-  "devDependencies": {
-    "binaryen": "^132.0.0",
-    "pako": "^3.0.3",
-    "typescript": "^5.9.3",
-    "wabt": "^1.0.39"
+    "node": ">=22"
   }
 }

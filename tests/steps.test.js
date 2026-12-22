@@ -1,0 +1,171 @@
+// The Inflater: driven by hand, one step at a time.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
+import { InflateError, Inflater, crc32 } from '../lib/index.js';
+import { Bits, dynamicHeader, random } from './streams.js';
+
+const r = random(5);
+const failsWith = (code) => (error) => error instanceof InflateError && error.code === code;
+
+test('streams back to back, each with a header, from input in pieces of any size', () => {
+  // What a pack file or a log looks like: [length, crc of the compressed data] and a stream, again and again.
+  const plains = Array.from({ length: 200 }, () => r.bytes(r(300)).map((b) => b % 7)), records = plains.map((plain) => {
+    const data = zlib.deflateSync(plain), header = Buffer.alloc(8);
+    header.writeUInt32LE(plain.length, 0);
+    header.writeUInt32LE(zlib.crc32(Buffer.concat([header.subarray(0, 4), data])), 4);
+    return Buffer.concat([header, data]);
+  });
+  const file = Buffer.concat(records);
+  for (const size of [1, 13, 1000, file.length]) {
+    const inflater = new Inflater();
+    let at = 0;
+    const feed = () => { at += inflater.push(file.subarray(at, at + size)); };
+    for (const [i, plain] of plains.entries()) {
+      while (inflater.unread.length < 8) feed();
+      const header = Buffer.from(inflater.unread.subarray(0, 8)), parts = [];
+      inflater.skip(8);
+      inflater.start('zlib', { expectedSize: header.readUInt32LE(0), inputCrc: crc32(header.subarray(0, 4)) });
+      for (let state; state !== 'done';) {
+        state = inflater.step();
+        parts.push(inflater.output.slice());
+        if (state === 'input') feed();
+      }
+      assert(Buffer.concat(parts).equals(plain));
+      assert.equal(inflater.consumed, records[i].length - 8);
+      assert.equal(inflater.inputCrc, header.readUInt32LE(4));
+    }
+    assert.equal(inflater.unread.length, 0);
+    assert.equal(at, file.length);
+  }
+});
+
+test('output is a range of memory, and that never moves', () => {
+  const inflater = new Inflater(), { memory } = inflater, plain = r.bytes(300000), data = zlib.deflateSync(plain);
+  let at = 0, made = 0;
+  inflater.start('zlib');
+  for (let state; state !== 'done';) {
+    state = inflater.step(5000);
+    assert.equal(inflater.memory, memory);
+    assert.equal(plain.compare(memory, inflater.outputStart, inflater.outputEnd, made, made + inflater.outputEnd - inflater.outputStart), 0);
+    made += inflater.output.length;
+    if (state === 'input') at += inflater.push(data.subarray(at));
+  }
+  assert.equal(made, plain.length);
+  assert.equal(inflater.produced, plain.length);
+  assert.equal(memory.length, 3 * 65536);
+});
+
+test('push takes what fits, and never more than there is', () => {
+  const inflater = new Inflater();
+  assert.equal(inflater.push(new Uint8Array(10)), 10);
+  assert.equal(inflater.push(new Uint8Array(100000)), 65526);
+  assert.equal(inflater.push(new Uint8Array(1)), 0);
+  assert.equal(inflater.unread.length, 65536);
+  assert.throws(() => inflater.push('text'), TypeError);
+  inflater.skip(1000);
+  assert.equal(inflater.push(new Uint8Array(100000)), 1000);
+  for (const n of [-1, 1.5, NaN, 65537, 2 ** 32]) assert.throws(() => inflater.skip(n), RangeError);
+  inflater.reset();
+  assert.equal(inflater.unread.length, 0);
+});
+
+test('step needs a stream, and a sensible budget', () => {
+  const inflater = new Inflater();
+  assert.throws(() => inflater.step(), /call start\(\) before step\(\)/);
+  inflater.start('raw');
+  assert.equal(inflater.step(), 'input');
+  for (const budget of [0, -1, NaN, 1.5, Infinity, '100', true, null]) assert.throws(() => inflater.step(budget), RangeError);
+  assert.throws(() => inflater.start('lz4'), TypeError); // and the raw stream is not carried on by accident
+  assert.throws(() => inflater.step(), /call start\(\)/);
+  inflater.start('raw');
+  inflater.reset();
+  assert.throws(() => inflater.step(), /call start\(\)/);
+});
+
+test('start refuses what it does not know, and a CRC that is none', () => {
+  const inflater = new Inflater();
+  for (const options of [null, 'x', { expectSize: 5 }]) assert.throws(() => inflater.start('raw', options), TypeError);
+  for (const inputCrc of [-1, 2 ** 32, NaN, '5', null]) assert.throws(() => inflater.start('raw', { inputCrc }), RangeError);
+  assert.throws(() => inflater.step(), /call start\(\)/);
+  inflater.start('raw', { inputCrc: 0 }); // a seed of 0 is a seed
+  inflater.push(Buffer.from([3, 0]));
+  assert.equal(inflater.step(), 'done');
+  assert.equal(inflater.inputCrc, crc32(Buffer.from([3, 0])));
+});
+
+test('a step takes at most 64 KiB in and makes at most 64 KiB, whatever the budget', () => {
+  const inflater = new Inflater(), data = zlib.deflateSync(Buffer.alloc(300000));
+  inflater.push(data);
+  inflater.start('zlib');
+  assert.equal(inflater.step(1e9), 'more');
+  assert(inflater.output.length <= 65536);
+});
+
+test('counts beyond 4 GiB are put together from both halves', () => {
+  // the module's side of it is in module.test.js
+  const memory = { buffer: new ArrayBuffer(65536) }, result = new Uint32Array(memory.buffer, 64, 10);
+  const inflater = new Inflater({ memory, result: { value: 64 }, begin() {}, start() {}, step: () => 0 });
+  result.set([5, 3, 7, 2], 4);
+  assert.equal(inflater.consumed, 3 * 2 ** 32 + 5);
+  assert.equal(inflater.produced, 2 * 2 ** 32 + 7);
+  inflater.start('raw', { expectedSize: 2 * 2 ** 32 + 7 });
+  assert.equal(inflater.step(), 'done');
+  inflater.start('raw', { expectedSize: 7 });
+  assert.throws(() => inflater.step(), failsWith('SIZE_MISMATCH'));
+});
+
+test('an error stays until the next start', () => {
+  const inflater = new Inflater(), good = zlib.deflateSync('fine');
+  inflater.push(Buffer.concat([Buffer.from([0x78, 0x9c, 0xff, 0xff]), good]));
+  inflater.start('zlib');
+  for (let i = 0; i < 3; i++) assert.throws(() => inflater.step(), failsWith('CORRUPT'));
+  inflater.reset();
+  inflater.push(good);
+  inflater.start('zlib', { expectedSize: 5 });
+  for (let i = 0; i < 3; i++) assert.throws(() => inflater.step(), failsWith('SIZE_MISMATCH'));
+  inflater.reset();
+  inflater.push(good);
+  inflater.start('zlib');
+  assert.equal(inflater.step(), 'done');
+  assert.equal(Buffer.from(inflater.output).toString(), 'fine');
+  assert.equal(inflater.step(), 'done');
+  assert.equal(inflater.output.length, 0);
+});
+
+test('a budget bounds the blocks of a step too, not only its bytes', () => {
+  // The cheapest way to make a decoder work: blocks with nothing in them but a table to build.
+  const bits = new Bits(), litlens = Array(257).fill(0);
+  for (let i = 0; i < 9; i++) litlens[i] = i + 1;
+  litlens[256] = 10; litlens[9] = 10;
+  let blocks = 0;
+  for (; bits.length < 65000; blocks++) { const [literal] = dynamicHeader(bits, 0, litlens, [1]); bits.code(literal[256]); }
+  const inflater = new Inflater();
+  inflater.push(bits.done());
+  inflater.start('raw');
+  let steps = 1;
+  while (inflater.step(4096) !== 'input') steps++;
+  assert(blocks / steps <= 4096 / 1024, `${blocks} blocks in ${steps} steps`);
+  // empty blocks of the fixed code: 10 bits each, 52,000 of them in 64 KiB
+  const tiny = new Bits();
+  while (tiny.length < 65000) tiny.put(0, 1).put(1, 2).put(0, 7);
+  inflater.reset();
+  inflater.push(tiny.done());
+  inflater.start('raw');
+  for (steps = 1; inflater.step() !== 'input';) steps++;
+  assert(steps >= 52000 / 64, `${steps} steps`);
+});
+
+test('two inflaters do not know of each other', () => {
+  const [a, b] = [new Inflater(), new Inflater()], plains = [r.bytes(200000), r.bytes(200000)], got = [[], []];
+  const data = plains.map((plain) => zlib.deflateSync(plain)), at = [0, 0], over = [false, false];
+  [a, b].forEach((inflater) => inflater.start('zlib'));
+  while (!over[0] || !over[1]) [a, b].forEach((inflater, i) => {
+    if (over[i]) return;
+    const state = inflater.step(3000 + i);
+    got[i].push(inflater.output.slice());
+    if (state === 'input') at[i] += inflater.push(data[i].subarray(at[i], at[i] + 7000));
+    over[i] = state === 'done';
+  });
+  got.forEach((parts, i) => assert(Buffer.concat(parts).equals(plains[i])));
+});

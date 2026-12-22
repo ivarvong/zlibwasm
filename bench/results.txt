@@ -1,0 +1,49 @@
+Node v22.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.10GHz, best of 7
+
+MiB of output per second, zlib format, level 6 unless noted
+                              inflateSync   size given     Inflater         Node  Node, tuned
+machine code (Node itself)            299          328          355          323          380
+JSON lines                            419          570          652          477          709
+text                                  547          647          771          432          644
+text, Huffman codes only              184          200          208          235          249
+noise                                1731         2982         5378         2284         4446
+zeros                                1143         1543         6220         1052         1595
+
+Thousands of streams per second, 40 to 1,040 bytes of output each
+small streams                         157          146          222          123          149
+
+The longest single step with the default budget, in microseconds
+text                                   82
+machine code                          125
+empty blocks, fixed code               17
+empty blocks, full tables             188
+literals of 15 bits                   542
+matches of 15 + 15 bits               514
+
+new Inflater(): 151 microseconds, 192 KiB
+
+---------------------------------------------------------------------------------------------
+
+Node v24.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.10GHz, best of 7
+
+MiB of output per second, zlib format, level 6 unless noted
+                              inflateSync   size given     Inflater         Node  Node, tuned
+machine code (Node itself)            228          244          261          254          308
+JSON lines                            468          538          677          519          719
+text                                  519          602          694          446          617
+text, Huffman codes only              177          190          235          246          290
+noise                                1426         2149         4521         2307         3251
+zeros                                1220         1807         6039         1228         2027
+
+Thousands of streams per second, 40 to 1,040 bytes of output each
+small streams                         154          163          213          105          145
+
+The longest single step with the default budget, in microseconds
+text                                   86
+machine code                          201
+empty blocks, fixed code               14
+empty blocks, full tables             186
+literals of 15 bits                   529
+matches of 15 + 15 bits               455
+
+new Inflater(): 43 microseconds, 192 KiB

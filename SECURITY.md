@@ -1,14 +1,14 @@
 # Security
 
-zlibwasm decodes untrusted input, so memory-safety, termination and resource-limit bugs are security bugs.
+This code reads untrusted input. A bug that lets a stream do more than produce its output is a security bug:
 
-## What it guarantees (and what is tested)
+- a read or write outside the region of memory a function is meant to touch
+- a step that does not end, or takes far longer than others (`node bench/bench.js` prints the longest)
+- output beyond `maxOutput` or `expectedSize`
+- memory that grows with the stream
+- a verdict that differs from zlib's: another end, other output, or a damaged stream passed as sound
+- data of one stream showing up in another
 
-- **No access outside its own memory.** The module has one linear memory of 3 pages (196,608 bytes), `min = max`, no `memory.grow`, and no imports. WebAssembly's sandbox confines every access to that memory; the test suite additionally runs a bounds sanitizer that checks every load and store against the region each function is allowed to touch.
-- **Bounded work per call.** `step(budget)` does at most `budget` bytes of work and returns, whatever the input.
-- **Bounded output.** `maxOutput` / `expectedSize` stop a stream before any byte beyond the limit is produced (decompression-bomb guard).
-- **Same accept/reject decisions as zlib.** Differential fuzzing against zlib (Python's zlib-ng and Node's zlib), across chunkings down to 1-byte input and 1-byte budgets. See `docs/REPORT.md` and `run-all.sh`.
+Please report it privately: on GitHub, under **Security**, choose **Report a vulnerability**. A stream that shows the problem is the best report there is.
 
-## Reporting a vulnerability
-
-Please report privately to the maintainer rather than in a public issue, with a reproducing input if you have one. You will get an acknowledgement, and a fix or an explanation, as soon as practical.
+Fixes go into the latest version only.

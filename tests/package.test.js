@@ -1,0 +1,80 @@
+// The package as a whole: what ships is what the source says, and what the
+// README says is so.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import * as zlibwasm from 'zlibwasm';
+import { constants } from '../tools/wat.js';
+
+const root = new URL('../', import.meta.url), read = (path) => fs.readFileSync(new URL(path, root), 'utf8');
+const node = (...args) => execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const wasm = fs.readFileSync(new URL('lib/inflate.wasm', root)), module = new WebAssembly.Module(wasm);
+
+test('lib/inflate.wasm is what src/inflate.wat assembles to', () => { node('build.js', '--check'); });
+
+test('the module imports nothing and has 192 KiB of memory for good', () => {
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  const { memory } = new WebAssembly.Instance(module).exports, c = constants(read('src/inflate.wat'));
+  assert.equal(memory.buffer.byteLength, 192 * 1024);
+  assert.throws(() => memory.grow(1), RangeError);
+  assert(!/memory\.grow/.test(read('src/inflate.wat')));
+  // the layout: regions in order, tables as large as they must be, output to the last byte
+  assert.equal(c.WLIMIT, memory.buffer.byteLength);
+  assert.equal(c.DIST, c.T_FAST + (4 << c.LROOT));
+  assert.equal(c.PAIR, c.DIST + c.T_FAST + (4 << c.DROOT));
+  assert(c.CODES + c.T_FAST + (4 << 7) <= c.FIXED && c.DYN + c.PAIR <= c.IN);
+});
+
+test('there are no dependencies', () => {
+  const manifest = JSON.parse(read('package.json'));
+  for (const kind of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) assert.equal(manifest[kind], undefined);
+  for (const dir of ['lib', 'tools', 'tests', 'bench']) for (const file of fs.readdirSync(new URL(dir, root))) {
+    if (!file.endsWith('.js')) continue;
+    for (const [, from] of read(`${dir}/${file}`).matchAll(/^(?:import|export)\b[^;]*?from '([^']+)';$/gm)) assert.match(from, /^(node:|\.|zlibwasm$)/, `${dir}/${file}`);
+  }
+});
+
+test('the declarations name exactly what there is', () => {
+  const types = read('lib/index.d.ts'), names = [...types.matchAll(/^export (?:class|function) (\w+)/gm)].map(([, name]) => name);
+  assert.deepEqual([...new Set(names)].sort(), Object.keys(zlibwasm).sort());
+  const members = [...types.slice(types.indexOf('export class Inflater ')).split('\n}\n')[0].matchAll(/^  (?:readonly )?(\w+)[(:?]/gm)].map(([, name]) => name);
+  const { Inflater } = zlibwasm, actual = [...Object.getOwnPropertyNames(Inflater.prototype), ...Object.keys(new Inflater())];
+  assert.deepEqual(members.sort(), actual.sort());
+});
+
+test('the entry for Workers takes the module from an import, and compiles nothing', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+  // Stands in for workerd: .wasm imports are modules, and code generation is off.
+  const script = `
+    import { registerHooks } from 'node:module';
+    import fs from 'node:fs';
+    globalThis.compiled = new WebAssembly.Module(fs.readFileSync('lib/inflate.wasm'));
+    WebAssembly.Module = class { constructor() { throw new WebAssembly.CompileError('Wasm code generation disallowed by embedder'); } };
+    registerHooks({ load: (url, context, next) => url.endsWith('.wasm') ? { format: 'module', shortCircuit: true, source: 'export default globalThis.compiled' } : next(url, context) });
+    const { crc32 } = await import('zlibwasm');
+    console.log(import.meta.resolve('zlibwasm').split('/').pop(), crc32(Buffer.from('123456789')).toString(16));`;
+  assert.equal(node('--conditions=workerd', '--input-type=module', '--eval', script), 'workerd.js cbf43926\n');
+});
+
+test('the examples in the README print what they say', () => {
+  const examples = [...read('README.md').matchAll(/^```js\n(.*?)^```$/gms)].map(([, code]) => code);
+  assert(examples.length >= 4);
+  for (const code of examples) {
+    const said = [...code.matchAll(/^ *console\.log\(.*\);? +\/\/ (.*)$/gm)].map(([, comment]) => comment).join(', ');
+    assert.equal(node('--input-type=module', '--eval', code).trim().replaceAll('\n', ', '), said);
+  }
+});
+
+test('the example for streams fails in one place when the stream is bad', () => {
+  const code = [...read('README.md').matchAll(/^```js\n(.*?)^```$/gms)].map((m) => m[1]).find((c) => c.includes('pipeTo')), good = "deflateSync('x'.repeat(1e6))";
+  assert(code.includes(good));
+  const [, imports, rest] = /^((?:import [^\n]*\n)+)(.*)$/s.exec(code.replace(good, "'not compressed at all'"));
+  const script = `${imports} process.on('unhandledRejection', () => console.log('unhandled'));\ntry {${rest}} catch (error) { console.log(error.code); }`;
+  assert.equal(node('--input-type=module', '--eval', script), 'CORRUPT\n');
+});
+
+test('the numbers in the README are those of this build', () => {
+  const readme = read('README.md'), number = (pattern) => Number(pattern.exec(readme)[1].replaceAll(',', ''));
+  assert.equal(number(/\*\*([\d,]+) bytes\*\*/), wasm.length);
+  assert(Math.abs(read('tools/wat.js').split('\n').length - number(/assembler in (\d+) lines/)) < 5);
+});

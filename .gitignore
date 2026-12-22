@@ -1,8 +1,2 @@
 node_modules/
-corpora/
-logs/
-dist/
-build/*
-!build/inflate.simd.wasm
-!build/inflate.wasm
 *.cpuprofile

@@ -1,16 +1,20 @@
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: npm ci
-      - run: npm run build
-      # the committed product must be exactly what the WAT source builds to
-      - run: git diff --exit-code -- build/inflate.simd.wasm build/inflate.wasm
-      - run: npm test
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node build.js --check # the committed binary is what the source assembles to
+      - run: node --test --test-timeout=120000
+      - run: node tests/fuzz.js --python --seconds=60 --seed=${{ github.run_number }}
+      - run: node tests/fuzz.js --bounds --seconds=60 --seed=${{ github.run_number }}

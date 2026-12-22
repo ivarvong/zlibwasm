@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "checkJs": true, "strict": true, "noEmit": true, "allowArbitraryExtensions": true, "skipLibCheck": true,
+    "target": "es2022", "module": "nodenext", "lib": ["es2022", "dom", "dom.iterable", "dom.asynciterable"]
+  },
+  "include": ["lib"]
+}
