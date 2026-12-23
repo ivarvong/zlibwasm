@@ -96,7 +96,7 @@
 ;; and 31 bytes past it: 293.
 (@const FASTOUT   296)
 ;; What a block counts for in a step's budget, on top of its bytes. The tables
-;; of a dynamic block take as long to build as a kilobyte or two takes to
+;; of a dynamic block take as long to build as a few kilobytes take to
 ;; decode, and its header can be a dozen bytes. Without this the time of a step
 ;; would not follow its budget. $pair counts for two more.
 (@const BLOCKCOST 1024)
@@ -437,7 +437,6 @@
           (i32.store16 offset=COUNT (local.get $p) (i32.add (i32.load16_u offset=COUNT (local.get $p)) (i32.const 1)))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))))
       (br_if $next (i32.lt_u (local.get $i) (local.get $n))))
-    (i32.store16 (i32.const COUNT) (i32.const 0))
     ;; $left: codes of length $len still free; below 0 the set is over-subscribed.
     ;; OFFS[len]: where the symbols of that length start in SORTED.
     (local.set $left (i32.const 1))
@@ -468,9 +467,9 @@
     ;; the first level
     (local.set $first (local.get $root))
     (if (i32.eq (local.get $root) (i32.const LROOT))
-      (then (local.set $first (call $min (i32.add (local.get $max) (i32.eqz (local.get $max))) (local.get $root)))))
+      (then (local.set $first (call $min (local.get $max) (local.get $root)))))
     ;; what stands for a missing code; as a code length that is one zero, as in zlib
-    (i64.store (local.get $t) (select (select (i64.const 0x10301) (i64.const SPECIAL+INVALID+ONEBIT+0x200) (i32.eq (local.get $root) (i32.const 7))) (i64.const 0) (local.get $left)))
+    (i64.store (local.get $t) (select (i64.const 0x10301) (i64.const SPECIAL+INVALID+ONEBIT+0x200) (i32.eq (local.get $root) (i32.const 7))))
     (local.set $size (i32.shl (i32.const 1) (local.get $wide)))
     (local.set $len (i32.const 1))
     (loop $length
@@ -814,7 +813,6 @@
             (local.set $e (i64.load32_u offset=LTAB (i32.shl (i32.add
               (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xfff))
               (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const LROOT+2))) (i32.sub (i32.shl (i32.const 1) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 28)))) (i32.const 1)))) (i32.const 2))))
-            (local.set $was (local.get $bb))
             (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
             (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
             (if (i64.ne (i64.and (local.get $e) (i64.const LITERAL)) (i64.const 0))
@@ -845,10 +843,10 @@
       (if (i64.ne (i64.and (local.get $e) (i64.const SPECIAL)) (i64.const 0))
         (then
           (br_if $nodist (i64.ne (i64.and (local.get $e) (i64.const INVALID)) (i64.const 0)))
+          ;; the second level; it has no INVALID entries: only the fixed code has the symbols 30 and 31, and a code with a gap has one bit
           (local.set $e (i64.load offset=DTAB (i32.shl (i32.add
             (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xfff))
-            (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const DROOT+2))) (i32.sub (i32.shl (i32.const 1) (i32.wrap_i64 (i64.shr_u (i64.and (local.get $e) (i64.const 0xffffffff)) (i64.const 28)))) (i32.const 1)))) (i32.const 3))))
-          (br_if $nodist (i64.ne (i64.and (local.get $e) (i64.const SPECIAL)) (i64.const 0)))))
+            (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const DROOT+2))) (i32.sub (i32.shl (i32.const 1) (i32.wrap_i64 (i64.shr_u (i64.and (local.get $e) (i64.const 0xffffffff)) (i64.const 28)))) (i32.const 1)))) (i32.const 3))))))
       (local.set $d (i32.add
         (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xffff))
         (i32.wrap_i64 (i64.and (i64.shr_u (local.get $bb) (i64.shr_u (local.get $e) (i64.const 8))) (i64.shr_u (local.get $e) (i64.const 32))))))
@@ -958,7 +956,7 @@
     (local $bb i64) (local $bc i32) (local $ip i32) (local $iend i32) (local $ip0 i32)
     (local $wp i32) (local $wp0 i32) (local $oend i32) (local $stop i32) (local $limit i32)
     (local $st i32) (local $need i32) (local $drop i32) (local $rc i32)
-    (local $e i32) (local $n i32) (local $x i32) (local $len i32) (local $d i32) (local $entry i64)
+    (local $e i32) (local $n i32) (local $x i32) (local $entry i64)
     (local $cost i32) (local $room i64)
 
     (local.set $wp (global.get $wp))
@@ -1062,7 +1060,11 @@
               (local.set $need (i32.const 3))
               (local.set $rc (i32.const MORE))
               (br_if $out (i32.gt_u (i32.add (local.get $cost) (i32.sub (local.get $ip) (local.get $ip0))) (local.get $budget)))
-              (local.set $need (i32.const 0))))
+              (local.set $need (i32.const 0))
+              ;; What the blocks count for is not left for the rest of the step to read,
+              ;; but for an eighth of the budget: a few blocks are what any stream has.
+              (local.set $iend (call $min (local.get $iend) (i32.add (local.get $ip0)
+                (i32.sub (i32.add (local.get $budget) (i32.shr_u (local.get $budget) (i32.const 3))) (local.get $cost)))))))
           (local.set $cost (i32.add (local.get $cost) (i32.const BLOCKCOST)))
           (global.set $last (i32.and (local.get $e) (i32.const 1)))
           (local.set $drop (i32.const 3))

@@ -48,7 +48,8 @@ export function inflateSync(data: Uint8Array | ArrayBufferLike | ArrayBufferView
 
 /**
  * Inflate a whole .gz file: all its members, one after the other. Zero bytes
- * between or after them are padding; anything else fails with TRAILING_DATA.
+ * between or after them are padding; anything else fails with TRAILING_DATA,
+ * except what begins with the byte 0x1f, which is read as another member.
  * `maxOutput`, by default 32 MiB, is for all members together.
  */
 export function gunzipSync(data: Uint8Array | ArrayBufferLike | ArrayBufferView, options?: { maxOutput?: number }): Uint8Array<ArrayBuffer>;

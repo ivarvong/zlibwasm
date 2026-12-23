@@ -130,6 +130,17 @@ test('a chunk that is detached too early is an error, not a gap', async () => {
   await assert.rejects(soon(result), TypeError);
 });
 
+test('a chunk that is detached half-way is an error too, even if the stream could end there', async () => {
+  const { writable, readable, result } = inflateStream('raw', { onTrailing() {} }), writer = writable.getWriter(), reader = readable.getReader(), chunk = new Uint8Array(zlib.deflateRawSync(Buffer.alloc(2e5, 'a'), { level: 0 })), write = writer.write(chunk);
+  for (const promise of [writer.closed, reader.closed]) promise.catch(() => {});
+  await soon(reader.read());
+  structuredClone(chunk.buffer, { transfer: [chunk.buffer] });
+  writer.close().catch(() => {});
+  await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
+  await assert.rejects(soon(write), TypeError);
+  await assert.rejects(soon(result), TypeError);
+});
+
 test('timers fire while a bomb goes off', async () => {
   // writer and reader have all they need, so nothing here waits for the event loop
   const bomb = zlib.deflateRawSync(Buffer.alloc(2 ** 25)), { writable, readable, result } = inflateStream('raw'), writer = writable.getWriter(), reader = readable.getReader(), reason = new Error('took too long');

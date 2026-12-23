@@ -26,13 +26,13 @@ node build.js --wat > inflate.wat && wat2wasm inflate.wat -o other.wasm && cmp o
 
 With the second levels a table of literals and lengths takes up to 2,340 entries, and one of distances up to 400. `tests/enough.js` finds these numbers by searching all complete codes, as zlib's `enough.c` does, and the tests decode streams with the codes that reach them.
 
-**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its forty variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 296 bytes of room are left. Each round loads 8 bytes, which makes at least 54 bits, and decodes up to three literals, or up to two and a match. That order needs no test for bits before the distance: 42 are the most that comes before it. Then 39 bits are needed, 15 for the distance code, 13 extra, and 11 to look up what follows before the match is copied, so that the next round does not wait for that lookup.
+**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its many variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 296 bytes of room are left. Each round loads 8 bytes, which makes at least 54 bits, and decodes up to three literals, or up to two and a match. That order needs no test for bits before the distance: 42 are the most that comes before it. Then 39 bits are needed, 15 for the distance code, 13 extra, and 11 to look up what follows before the match is copied, so that the next round does not wait for that lookup.
 
 The bit buffer is kept two bits higher than it need be. An entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift, and that is on the one path that everything else waits for.
 
 Matches are copied 32 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
 
-**Two literals at once.** Where two codes fit in 11 bits, one entry can hold both literals. Making such entries (`$pair`) costs as much as decoding a kilobyte or two, and only pays where literals with short codes follow each other. So it is left until the fast loop has made 2 KiB of a block, and then done only if a tenth of the table would hold pairs, which the code lengths tell. A table with less than 11 bits is doubled up to that first, or a small alphabet, which gains most, would have no pairs.
+**Two literals at once.** Where two codes fit in 11 bits, one entry can hold both literals. Making such entries (`$pair`) costs as much as decoding a few kilobytes, and only pays where literals with short codes follow each other. So it is left until the fast loop has made 2 KiB of a block, and then done only if a tenth of the table would hold pairs, which the code lengths tell. A table with less than 11 bits is doubled up to that first, or a small alphabet, which gains most, would have no pairs.
 
 **The careful path** does the same one symbol at a time, and only believes bits that are there. At the end of input the missing bits read as zero, so a lookup can find the wrong entry; it is right exactly when its length is no more than the bits at hand, because no code is a prefix of another.
 
@@ -60,7 +60,7 @@ An argument can be wrong, so there is a check as well. `tests/bounds.js` rewrite
 
 ## Why a step is bounded
 
-Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`). `node bench/bench.js` prints the longest step for such streams, and for others made to be slow, such as those in which most codes need the second lookup.
+Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`), and what the blocks count for is no longer there for the rest of the step to read. That keeps one step from doing the worst of both: many tables, and then as many slow codes as fit. `tests/work.test.js` holds steps to a number of operations, for streams made to come near it. `node bench/bench.js` prints the longest step for such streams, and for others made to be slow, such as those in which most codes need the second lookup.
 
 ## Agreement with zlib
 
@@ -72,9 +72,22 @@ The references are Node's zlib, which is Chromium's fork, and, with `--python`, 
 
 ## Streams
 
-`inflateStream` is not a `TransformStream`, because a transformer cannot wait: it must enqueue everything a chunk expands to, and a chunk of 64 KiB can expand to 64 MiB. Instead the readable side pulls. One pull runs steps until there is output, and a write settles when its chunk has been used up. When many steps in a row make no output, the event loop gets a turn in between. The two sides meet in a one-place handoff with no queue.
+`inflateStream` is not a `TransformStream`, because a transformer cannot wait: it must enqueue everything a chunk expands to, and a chunk of 64 KiB can expand to 64 MiB. Instead the readable side pulls. One pull runs steps until there is output, and a write settles when its chunk has been used up. Reader and writer may both live in microtasks for as long as there is data, so after 64 full steps the event loop gets a turn, or no timer could ever stop a bomb. The two sides meet in a one-place handoff with no queue.
 
 Instances behind `inflateSync` and the streams are reused, up to four idle ones. They are never handed out, so no caller can keep one that has gone on to another stream. Inside `lib/zlibwasm.js` the stream code has to see to that itself: after every wait it asks whether it still has its inflater.
+
+## How it is tested
+
+The comparison with zlib finds much, but not what zlib and the author of the test streams both overlooked, nor what isn't a matter of output at all. So there are several ways to be wrong, each with its own judge. `node --test` runs a sample of all of them; the commands go on for as long as you let them, and replay from a seed.
+
+- **Is the output right?** `tests/fuzz.js` asks Node's and Python's zlib. `tests/exhaustive.js` asks `tests/rfc.js`, a slow decoder written from the RFCs by someone who had not seen this one, about every stream of small worlds: all byte strings up to three bytes, all codes of five symbols, every length with every distance, every cut.
+- **Has everything been tried?** `tests/evolve.js` counts every path, every answer of a comparison and every near miss, and keeps the streams that do something new. The few that go everywhere are in `tests/corpus.txt`.
+- **Does it stay in its memory?** `tests/bounds.js` checks each access against the regions above, and that a stream reads only what it has written itself.
+- **Does a stream leave anything behind?** `tests/states.js` makes random calls on a used inflater and on a new one, with the memory in between overwritten. Nobody may see a difference.
+- **How much work can input cause?** `tests/probes.js` counts operations, so the bound of a step is a test and not a benchmark. `tests/rounds.test.js` does the opposite: it fails if a fast path is no longer taken.
+- **Do the streams keep their word?** `tests/lives.js` reads, writes, aborts, cancels and reuses chunks in any order, and compares with a model.
+- **Is the binary what the source says, everywhere?** `tests/disassemble.js` reads both without the assembler's help. `tests/engines.js` compares compilers.
+- **Would the tests notice?** `tests/mutate.js` plants bugs in the source, the wrapper and the assembler. `tests/equivalent.js` lists those that nobody can notice, with the reason.
 
 ## Not done
 

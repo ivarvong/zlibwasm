@@ -18,4 +18,7 @@ jobs:
       - run: node --test --test-timeout=120000
       - run: node tests/fuzz.js --python --seconds=60 --seed=${{ github.run_number }}
       - run: node tests/fuzz.js --bounds --seconds=60 --seed=${{ github.run_number }}
+      - run: node tests/evolve.js --seconds=60 --seed=${{ github.run_number }}
+      - run: node tests/states.js --bounds --seconds=60 --seed=${{ github.run_number }}
+      - run: node tests/fuzz-streams.js --seconds=60 --seed=${{ github.run_number }}000
       - run: node tests/engines.js --seconds=60 --seed=${{ github.run_number }}

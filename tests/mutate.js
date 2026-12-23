@@ -32,9 +32,9 @@ const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${n
 // The test files that can notice a mutant, quickest first. package.test.js would notice
 // every change to the size of the module, by the number in the README. That is no merit.
 const TARGETS = {
-  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'work', 'entries', 'buffers', 'format', 'package', 'tables', 'module', 'random'], skip: 'numbers in the README' },
-  js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'streams', 'module'] },
-  asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'package', 'tables', 'random'], skip: 'numbers in the README' },
+  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'package', 'tables', 'module', 'checksums', 'states', 'rfc', 'random'], skip: 'numbers in the README' },
+  js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'streams', 'work', 'module'] },
+  asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'], skip: 'numbers in the README' },
 };
 const LIMIT = 45_000, QUICK_LIMIT = 30_000; // ms, far more than they take, also on a busy machine
 const MOST = 2 ** 30; // bytes of memory; the tests stay below a third of it

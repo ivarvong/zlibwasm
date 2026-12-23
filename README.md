@@ -1,6 +1,6 @@
 # zlibwasm
 
-Inflate for **zlib**, **gzip** and **raw deflate** in a hand-written WebAssembly module of **7,280 bytes**. No dependencies, and none to build it either.
+Inflate for **zlib**, **gzip** and **raw deflate** in a hand-written WebAssembly module of **7,267 bytes**. No dependencies, and none to build it either.
 
 It exists for what `DecompressionStream` and most wrappers around zlib don't give you:
 
@@ -58,6 +58,8 @@ console.log(Buffer.concat(rest).toString());               // the next record
 ```
 
 Read and write at the same time, as here: output is made only when it is read, so a write waits for a reader. If nothing follows the stream, `body.pipeThrough(inflateStream('zlib'))` is all you need.
+
+However much a chunk expands to, timers go on firing, so a time limit can stop a stream. Give it up by its readable side (`reader.cancel()`) or with `writer.abort()`. The `signal` of `pipeTo` waits for the write in progress first, and that waits for a reader; the platform's own streams do the same.
 
 Without `onTrailing`, input after the end is an error, as in `DecompressionStream`.
 
@@ -164,14 +166,21 @@ All of it comes from `node bench/bench.js`; the output for both versions of Node
 node build.js            # src/inflate.wat -> lib/
 node build.js --check    # is lib/ what the source says?
 node --test
+```
+
+The commands below try to break it, for as long as you like; what each does is in [docs/DESIGN.md](docs/DESIGN.md#how-it-is-tested).
+
+```sh
 node tests/fuzz.js --seconds=60 --seed=1             # against Node's zlib
 node tests/fuzz.js --seconds=60 --seed=1 --python    # and Python's
 node tests/fuzz.js --seconds=60 --seed=1 --bounds    # with every memory access checked
-node tests/engines.js --seconds=60 --seed=1          # the same results from every compiler tier of V8? with --also=bun, of JavaScriptCore?
+node tests/evolve.js --seconds=60 --seed=1           # led by coverage, and with a limit on the work per step
 node tests/states.js --seconds=60 --seed=1           # random calls, on an inflater with a past and a new one
+node tests/fuzz-streams.js --seconds=60 --seed=1     # random readers and writers of the web streams
+node tests/engines.js --seconds=60 --seed=1          # every compiler tier of V8; with --also=bun, of JavaScriptCore too
+node tests/exhaustive.js                             # every stream of whole small worlds, against a decoder written from the RFCs
 node tests/big.js                                    # streams of 9 GiB
-node tests/mutate.js --sample=200 --seed=1           # does the suite notice a bug? plants one at a time
-node tests/exhaustive.js                             # whole small worlds of streams, against a decoder written from the RFCs alone
+node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
 ```
 
 The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).
