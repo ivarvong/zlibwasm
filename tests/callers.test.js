@@ -1,0 +1,186 @@
+// Callers that are careless or mean: odd views, options that are more than
+// plain objects, calls from inside a call, streams that nobody finishes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { Duplex, Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import v8 from 'node:v8';
+import vm from 'node:vm';
+import { Worker } from 'node:worker_threads';
+import zlib from 'node:zlib';
+import { InflateError, Inflater, adler32, crc32, gunzipStream, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
+import { turn } from './lives.js';
+import { random } from './streams.js';
+
+const r = random(8), text = Buffer.from('hello, hello, hello'), packed = zlib.deflateSync(text), file = zlib.gzipSync(text);
+const large = r.bytes(200000), stored = zlib.deflateSync(large), F = { finishFlush: zlib.constants.Z_SYNC_FLUSH };
+const same = (a, b) => assert(Buffer.from(a).equals(b), `the bytes differ (${a.length} and ${b.length} of them)`);
+const failsWith = (code) => (error) => error instanceof InflateError && error.code === code;
+/** Fails instead of hanging the whole run. */
+const soon = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('still pending')), 5000); })]).finally(() => clearTimeout(timer)); };
+const drain = async (readable) => { const parts = []; for await (const chunk of readable) parts.push(chunk); return Buffer.concat(parts); };
+/** Writes these chunks one after the other, closes, and returns what came out. */
+async function through(stream, chunks, settled = () => {}) {
+  const writer = stream.writable.getWriter(), reading = drain(stream.readable);
+  reading.catch(() => {});
+  writer.closed.catch(() => {});
+  try { for (const chunk of chunks) { await writer.write(chunk); settled(chunk); } await writer.close(); } catch { /* the reader hears of it as well */ }
+  return soon(reading);
+}
+
+/** How many inflaters are made while `fn` runs. Four are idle before. */
+async function instances(fn) {
+  const { Instance } = WebAssembly, memories = [];
+  await Promise.all(Array.from({ length: 4 }, () => inflateStream('zlib')).map((s) => s.readable.cancel()));
+  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); memories.push(new WeakRef(this.exports.memory)); } };
+  try { await fn(); } finally { WebAssembly.Instance = Instance; }
+  return memories;
+}
+
+test('every kind of view of the same bytes is the same', async () => {
+  class Text extends Uint8Array { constructor(from) { super(typeof from === 'string' ? Buffer.from(from) : from); } } // `subarray` calls this with a buffer
+  class Species extends Uint8Array { static get [Symbol.species]() { return Uint16Array; } }
+  class Liar extends Uint8Array { get length() { return 3; } subarray() { return [1, 2]; } slice() { return this; } }
+  const at = (buffer, make = (b, from, n) => new Uint8Array(b, from, n)) => { new Uint8Array(buffer).set(stored, 8); return make(buffer, 8, stored.length); }, size = Math.ceil((stored.length + 16) / 65536) * 65536;
+  const views = {
+    'a Buffer': Buffer.from(stored), 'a subclass with a constructor of its own': new Text(stored), 'a species': new Species(stored), 'overridden methods': new Liar(stored),
+    'an offset': at(new ArrayBuffer(size)), 'a DataView': at(new ArrayBuffer(size), (...a) => new DataView(...a)), 'shared': at(new SharedArrayBuffer(size)),
+    'resizable': at(new ArrayBuffer(size, { maxByteLength: 2 * size })), 'WebAssembly memory': at(new WebAssembly.Memory({ initial: size / 65536 }).buffer),
+    'another realm': vm.runInNewContext('(b) => new Uint8Array(b)')(stored),
+  };
+  for (const [name, view] of Object.entries(views)) {
+    same(inflateSync(view, 'zlib').output, large);
+    assert.deepEqual([crc32(view), adler32(view)], [crc32(stored), adler32(stored)], name);
+    same(await through(inflateStream('zlib'), [view]), large);
+    const inflater = new Inflater();
+    assert.equal(inflater.push(view), 65536, name);
+    same(inflater.unread, stored.subarray(0, 65536));
+  }
+  for (const Wide of [Float64Array, BigInt64Array, Uint16Array]) { const view = new Wide(stored.buffer.slice(stored.byteOffset, stored.byteOffset + 8000)); assert.equal(crc32(view), crc32(stored.subarray(0, 8000))); }
+  for (const fake of [{ [Symbol.toStringTag]: 'ArrayBuffer' }, new Proxy(new ArrayBuffer(8), {}), new Proxy(new Uint8Array(8), {}), Object.create(Uint8Array.prototype)]) assert.throws(() => crc32(fake), TypeError);
+});
+
+test('an inflater takes its own memory as input', () => {
+  const inflater = new Inflater(), inner = zlib.deflateSync(text);
+  inflater.push(zlib.deflateSync(inner));
+  inflater.start('zlib');
+  assert.equal(inflater.step(), 'done');
+  inflater.push(inflater.output);
+  inflater.start('zlib');
+  assert.equal(inflater.step(), 'done');
+  same(inflater.output, text);
+  assert.throws(() => inflateSync(inflater.memory, 'zlib'), InflateError);
+  assert.equal(crc32(inflater.output), crc32(text));
+});
+
+test('a limit holds wherever in the options it comes from', async () => {
+  class Options { get maxOutput() { return 5; } }
+  for (const options of [{ maxOutput: 5 }, Object.create({ maxOutput: 5 }), new Options(), Object.defineProperty({}, 'maxOutput', { value: 5 }), Object.assign(Object.create(null), { maxOutput: 5 })]) {
+    assert.throws(() => inflateSync(packed, 'zlib', options), failsWith('OUTPUT_LIMIT'));
+    assert.throws(() => gunzipSync(file, options), failsWith('OUTPUT_LIMIT'));
+    await assert.rejects(through(inflateStream('zlib', options), [packed]), failsWith('OUTPUT_LIMIT'));
+    await assert.rejects(through(gunzipStream(options), [file]), failsWith('OUTPUT_LIMIT'));
+  }
+});
+
+test('options are read once, and may call the library or throw', async () => {
+  let reads = 0;
+  const options = { get maxOutput() { reads++; same(inflateSync(packed, 'zlib').output, text); if (reads > 1) throw new Error('read twice'); return 100; } };
+  const calls = [() => inflateSync(packed, 'zlib', options).output, () => gunzipSync(file, options), () => through(inflateStream('zlib', options), [packed]), () => through(gunzipStream(options), [file])];
+  const broken = { get maxOutput() { throw new InflateError('CORRUPT', 'not your business'); } };
+  const made = await instances(async () => {
+    for (const call of calls) { reads = 0; same(await call(), text); assert.equal(reads, 1); }
+    for (const call of [() => inflateSync(packed, 'zlib', broken), () => gunzipSync(file, broken), () => inflateStream('zlib', broken), () => gunzipStream(broken)]) assert.throws(call, /not your business/);
+  });
+  assert.equal(made.length, 0);
+});
+
+test('when memory runs out the inflater goes back', async () => {
+  const { value } = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array');
+  const made = await instances(() => {
+    globalThis.Uint8Array = class extends value { constructor(...args) { if (args[0] > 1000) throw new RangeError('Array buffer allocation failed'); super(...args); } };
+    try { for (let i = 0; i < 6; i++) for (const options of [{}, { expectedSize: large.length }]) assert.throws(() => inflateSync(stored, 'zlib', options), /allocation failed/); } finally { globalThis.Uint8Array = value; }
+    same(inflateSync(stored, 'zlib').output, large);
+  });
+  assert.equal(made.length, 0);
+});
+
+test('onTrailing may keep what it gets, also from a Buffer that is used again', async () => {
+  const kept = [], chunk = Buffer.alloc(100000, 1), rest = 200000 - packed.length;
+  packed.copy(chunk);
+  same(await through(inflateStream('zlib', { onTrailing: (bytes) => { kept.push(bytes); } }), [chunk, chunk], () => chunk.fill(1)), text);
+  same(Buffer.concat(kept), Buffer.alloc(rest, 1));
+  chunk.fill(2);
+  same(Buffer.concat(kept), Buffer.alloc(rest, 1));
+  for (const bytes of kept) assert(bytes.constructor === Uint8Array && bytes.buffer.byteLength === bytes.length);
+});
+
+test('a chunk that is detached too early is an error, not a gap', async () => {
+  const [one, two, three] = ['one', 'two', 'three'].map((word, i) => new Uint8Array(zlib.deflateRawSync(word, i < 2 ? F : {})));
+  const { writable, readable, result } = inflateStream('raw'), writer = writable.getWriter(), reader = readable.getReader(), fine = writer.write(one);
+  for (const promise of [writer.closed, reader.closed]) promise.catch(() => {});
+  assert.equal(Buffer.from((await soon(reader.read())).value).toString(), 'one');
+  reader.read().catch(() => {}); // so that the first chunk is done
+  await soon(fine);
+  const early = writer.write(two);
+  structuredClone(two.buffer, { transfer: [two.buffer] });
+  writer.write(three).catch(() => {});
+  await assert.rejects(soon(early), TypeError);
+  await assert.rejects(soon(result), TypeError);
+});
+
+test('timers fire while a bomb goes off', async () => {
+  // writer and reader have all they need, so nothing here waits for the event loop
+  const bomb = zlib.deflateRawSync(Buffer.alloc(2 ** 25)), { writable, readable, result } = inflateStream('raw'), writer = writable.getWriter(), reader = readable.getReader(), reason = new Error('took too long');
+  for (const promise of [writer.closed, reader.closed, writer.write(bomb)]) promise.catch(() => {});
+  let size = 0;
+  setImmediate(() => writer.abort(reason));
+  await assert.rejects((async () => { for (let next; !(next = await reader.read()).done;) size += next.value.length; })(), reason);
+  assert(size < 2 ** 24, `it stopped after ${size} bytes`);
+  await assert.rejects(result, reason);
+});
+
+test('a stream that is over keeps no inflater', async () => {
+  const gc = globalThis.Bun ? () => globalThis.Bun.gc(true) : (v8.setFlagsFromString('--expose-gc'), vm.runInNewContext('gc')), kept = [];
+  const ends = [
+    async ({ writable, readable }) => { const writer = writable.getWriter(); writer.write(packed); await drain(readable); await writer.close(); },
+    ({ readable }) => readable.cancel(),
+  ];
+  const memories = await instances(async () => {
+    for (let i = 0; i < 30; i++) kept.push(inflateStream('zlib', { onTrailing() {} }));
+    await soon(Promise.all(kept.map((stream, i) => ends[i % 2](stream))));
+  });
+  for (let i = 0; i < 8; i++) { await turn(); gc(); }
+  const alive = memories.filter((memory) => memory.deref()).length;
+  assert(memories.length === 26 && kept.length === 30);
+  assert(alive <= 8, `${alive} of ${memories.length} are still there`); // four are idle; a few may hang on in registers
+});
+
+test('works with what the platform makes of streams', async () => {
+  const bad = Buffer.concat([stored.subarray(0, -1), Buffer.from([stored.at(-1) ^ 1])]), body = (data) => new Blob([data]).stream();
+  const ways = {
+    Response: async (data) => Buffer.from(await new Response(body(data).pipeThrough(inflateStream('zlib'))).arrayBuffer()),
+    'Readable.fromWeb': (data) => drain(Readable.fromWeb(body(data).pipeThrough(inflateStream('zlib')))),
+    'Duplex.fromWeb': async (data) => { const parts = []; await pipeline(Readable.from([data.subarray(0, 1000), data.subarray(1000)]), Duplex.fromWeb(inflateStream('zlib')), new Writable({ write(chunk, _, done) { parts.push(chunk); done(); } })); return Buffer.concat(parts); },
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    same(await soon(way(stored)), large);
+    await assert.rejects(soon(way(bad)), failsWith('CORRUPT'), name);
+    await assert.rejects(soon(way(stored.subarray(0, -5))), failsWith('TRUNCATED'), name);
+  }
+  assert.throws(() => inflateStream('zlib').readable.getReader({ mode: 'byob' }), TypeError);
+});
+
+test('both ends can go to a worker', { skip: 'Bun' in globalThis && 'Bun cannot transfer streams' }, async () => {
+  const worker = new Worker(`const { parentPort } = require('node:worker_threads');
+    parentPort.once('message', async ({ readable, writable }) => {
+      new Blob([${JSON.stringify([...packed])}].map((bytes) => new Uint8Array(bytes))).stream().pipeTo(writable);
+      parentPort.postMessage(await new Response(readable).text());
+    });`, { eval: true });
+  const { readable, writable, result } = inflateStream('zlib');
+  worker.postMessage({ readable, writable }, [readable, writable]);
+  const [[got]] = await soon(Promise.all([once(worker, 'message'), result]));
+  assert.equal(got, text.toString());
+  await worker.terminate();
+});
