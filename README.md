@@ -171,6 +171,7 @@ node tests/engines.js --seconds=60 --seed=1          # the same results from eve
 node tests/states.js --seconds=60 --seed=1           # random calls, on an inflater with a past and a new one
 node tests/big.js                                    # streams of 9 GiB
 node tests/mutate.js --sample=200 --seed=1           # does the suite notice a bug? plants one at a time
+node tests/exhaustive.js                             # whole small worlds of streams, against a decoder written from the RFCs alone
 ```
 
 The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).
