@@ -141,18 +141,18 @@ Node 24.24.0, 2.1 GHz Xeon, MiB of output per second, zlib level 6:
 
 | | `inflateSync` | size given | `Inflater` | Node | Node, size given |
 |---|--:|--:|--:|--:|--:|
-| machine code | 354 | 377 | 411 | 270 | 317 |
-| machine code, gzip | 352 | 375 | 407 | 252 | 298 |
-| JSON lines | 687 | 795 | 941 | 467 | 638 |
-| text | 688 | 798 | 940 | 386 | 545 |
-| text, Huffman codes only | 345 | 366 | 401 | 210 | 220 |
-| noise | 1,724 | 2,700 | 5,792 | 2,622 | 3,514 |
-| zeros | 1,139 | 1,571 | 6,424 | 1,149 | 1,542 |
-| *streams of 40 to 1,040 bytes, thousands per second* | 195 | 205 | 241 | 82 | 132 |
+| machine code | 335 | 361 | 375 | 245 | 297 |
+| machine code, gzip | 323 | 331 | 407 | 239 | 300 |
+| JSON lines | 624 | 717 | 887 | 425 | 615 |
+| text | 609 | 715 | 916 | 364 | 531 |
+| text, Huffman codes only | 321 | 359 | 395 | 207 | 217 |
+| noise | 1,651 | 2,631 | 5,248 | 2,056 | 3,256 |
+| zeros | 1,319 | 2,030 | 6,293 | 1,412 | 1,687 |
+| *streams of 40 to 1,040 bytes, thousands per second* | 180 | 201 | 238 | 89 | 126 |
 
 *Size given* means `expectedSize`, which saves a copy; for Node it means one output buffer of the right size, through `chunkSize`. *`Inflater`* looks at the output and copies nothing.
 
-On code, JSON and text this library is 1.2 to 1.8 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
+On code, JSON and text this library is 1.1 to 1.7 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
 
 The longest single step was 0.1 ms for text and 0.2 ms for machine code. For streams made to be slow it was up to 0.5 ms.
 
