@@ -66,7 +66,7 @@ export class Bits {
 }
 
 export const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-const LENGTHS = [], DISTANCES = []; // symbol - 257, and distance symbol -> [base, extra bits]
+export const LENGTHS = [], DISTANCES = []; // symbol - 257, and distance symbol -> [base, extra bits]
 for (let i = 0, base = 3; i < 28; i++) { const extra = i < 8 ? 0 : (i - 4) >> 2; LENGTHS.push([base, extra]); base += 1 << extra; }
 LENGTHS.push([258, 0]);
 for (let i = 0, base = 1; i < 30; i++) { const extra = i < 4 ? 0 : (i - 2) >> 1; DISTANCES.push([base, extra]); base += 1 << extra; }
@@ -88,7 +88,7 @@ export function dynamicHeader(bits, last, litlens, distlens) {
 }
 
 /** Lengths of a random complete code with `n` symbols. */
-function tree(r, n, max) {
+export function tree(r, n, max) {
   if (n === 1) return [1];
   const leaves = [0];
   while (leaves.length < n) {

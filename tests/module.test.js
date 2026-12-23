@@ -34,6 +34,7 @@ test('what cannot be is refused, and changes nothing', () => {
   for (const n of [data.length + 1, 2 ** 31, -1]) assert.equal(wasm.skip(n), c.E_USAGE);
   assert.equal(wasm.commit(c.IN_SIZE - data.length + 1), c.E_USAGE);
   assert(before().equals(cursor));
+  assert.equal(wasm.skip(0), 0);
   assert.equal(wasm.start(FORMATS.zlib, Infinity, 0, 0), 0);
   for (const format of [3, 20, 2 ** 31, -1]) assert.equal(wasm.start(format, Infinity, 0, 0), c.E_USAGE);
   assert.equal(wasm.step(65536), c.DONE);

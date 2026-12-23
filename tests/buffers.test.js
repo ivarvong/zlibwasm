@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
-import { InflateError, adler32, crc32, crc32Combine, gunzipSync, inflateSync } from '../lib/index.js';
+import { InflateError, adler32, crc32, crc32Combine, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
 import { random } from './streams.js';
 
 const r = random(4);
@@ -100,14 +100,66 @@ test('allocates for the output, not for the input or for what a header claims', 
   assert.throws(() => inflateSync(record, 'zlib', { expectedSize: 2 ** 40, maxOutput: Infinity }), failsWith('SIZE_MISMATCH'));
 });
 
+/** The sizes of the arrays that the library allocates in this call, and what it returns. */
+function allocations(run) {
+  crc32(new Uint8Array(0)); // the first call of all makes an instance
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array'), sizes = [];
+  globalThis.Uint8Array = class extends real.value { constructor(...args) { super(...args); if (typeof args[0] === 'number') sizes.push(args[0]); } };
+  try { return { result: run(), sizes, all: sizes.reduce((a, b) => a + b, 0) }; } finally { Object.defineProperty(globalThis, 'Uint8Array', real); }
+}
+
+test('one array if the size is known, and few if it is not', () => {
+  const n = 9e6, big = Buffer.alloc(n, r.bytes(20000)), data = { zlib: zlib.deflateSync(big), gzip: zlib.gzipSync(big) };
+  const claims = (claim, end = data.gzip.subarray(0, -4)) => { const size = Buffer.alloc(4); size.writeUInt32LE(claim); return Buffer.concat([end, size]); };
+  assert.deepEqual(allocations(() => inflateSync(data.zlib, 'zlib', { expectedSize: n })).sizes, [n]);
+  assert.deepEqual(allocations(() => gunzipSync(data.gzip)).sizes.filter((size) => size > 4), [n]); // from the size at its end, which takes 4
+  // not known: they grow, up to 1 MiB each, and are joined in the end
+  const { result, sizes, all } = allocations(() => inflateSync(data.zlib, 'zlib'));
+  assert(big.equals(result.output) && sizes.length <= 16 && all <= 2 * n + 2 ** 20 && Math.max(...sizes.slice(0, -1)) <= 2 ** 20 && sizes.at(-1) === n, String(sizes));
+  // a claim is worth nothing if this input cannot make so much, or if that is more than allowed; and one of less costs little
+  for (const [claim, options] of [[2 ** 32 - 1, { maxOutput: Infinity }], [2 ** 26, {}], [0, {}], [1000, {}]]) {
+    const bad = allocations(() => assert.throws(() => gunzipSync(claims(claim), options), failsWith('CORRUPT')));
+    assert(bad.all <= n + 2 ** 20, `${bad.sizes} for ${claim}`);
+  }
+  const before = Buffer.concat([Buffer.alloc(2e6), zlib.deflateSync('a small record')]); // nor does it count what comes before the stream
+  assert(allocations(() => assert.throws(() => inflateSync(before, 'zlib', { offset: 2e6, expectedSize: 2 ** 30, maxOutput: Infinity }), failsWith('SIZE_MISMATCH'))).all < 1000);
+  const middling = zlib.deflateSync(big.subarray(0, 100000)); // two steps
+  assert(allocations(() => inflateSync(middling, 'zlib')).all <= 3 * 100000);
+  // 258 bytes from 2 bits is as good as it gets, and that is believed
+  const zeros = zlib.gzipSync(Buffer.alloc(n), { level: 9 });
+  assert(n / zeros.length > 1000 && n / zeros.length < 1032);
+  assert.deepEqual(allocations(() => gunzipSync(zeros)).sizes.filter((size) => size > 4), [n]);
+  // what comes out in one step is copied once, into arrays of its size
+  for (const small of ['', 'x', 'a bit more']) {
+    const { all, sizes } = allocations(() => [inflateSync(zlib.deflateSync(small), 'zlib'), inflateSync(zlib.gzipSync(small), 'gzip', { expectedSize: small.length })]);
+    assert(sizes.length <= 4 && all <= 2 * small.length, String(sizes));
+  }
+});
+
+test('nothing is copied but for what goes into the inflater and what comes out', async () => {
+  // a copy of all the rest for each piece of 64 KiB would make the time grow with the square of the size
+  const data = new Uint8Array(zlib.deflateSync(r.bytes(300000))), file = zlib.gzipSync(plain), files = new Uint8Array(Buffer.concat([file, file, file]));
+  let copied = 0;
+  const { slice } = Uint8Array.prototype;
+  Uint8Array.prototype.slice = function (...args) { const part = slice.apply(this, args); copied += part.length; return part; };
+  try {
+    crc32(data);
+    adler32(data);
+    inflateSync(data, 'zlib');
+    gunzipSync(files);
+    assert(copied <= 4, `${copied} bytes`); // the size at the end
+    const { readable, writable } = inflateStream('zlib'), writer = writable.getWriter(), writing = writer.write(data).then(() => writer.close());
+    for await (const _ of readable);
+    await writing;
+    assert(copied <= 4 + 300000, `${copied} bytes`);
+  } finally { delete Uint8Array.prototype.slice; }
+});
+
 test('many small members do not cost more memory than their output', () => {
   // each is a step of its own, and an array for each would be 100 times the output
-  const member = zlib.gzipSync('x'), file = Buffer.alloc(member.length * 300000, member);
-  const views = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array');
-  let made = 0, arrays = 0;
-  globalThis.Uint8Array = class extends views.value { constructor(...args) { super(...args); if (typeof args[0] === 'number') { made += args[0]; arrays++; } } };
-  try { assert.equal(gunzipSync(file).length, 300000); } finally { Object.defineProperty(globalThis, 'Uint8Array', views); }
-  assert(made <= 4 * 300000 && arrays < 50, `${made} bytes were allocated, in ${arrays} arrays`);
+  const member = zlib.gzipSync('x'), { result, sizes, all } = allocations(() => gunzipSync(Buffer.alloc(member.length * 300000, member)));
+  assert.equal(result.length, 300000);
+  assert(all <= 4 * 300000 && sizes.length < 50, `${all} bytes were allocated, in ${sizes.length} arrays`);
 });
 
 test('an error leaves nothing behind for the next call', () => {

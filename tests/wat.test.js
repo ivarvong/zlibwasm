@@ -16,7 +16,7 @@ test('LEB128, the specification\'s own examples and the edges', () => {
   assert.equal(hexOf(sleb(-123456n)), 'c0bb78');
   for (const [n, bytes] of [[0, '00'], [127, 'ff00'], [63, '3f'], [64, 'c000'], [-64, '40'], [-65, 'bf7f'], [-1, '7f']]) assert.equal(hexOf(sleb(BigInt(n))), bytes);
   assert.equal(hexOf(uleb(2 ** 32 - 1)), 'ffffffff0f');
-  for (const n of [-1, 1.5, NaN, Infinity, 2 ** 53, '5']) assert.throws(() => uleb(n), RangeError);
+  for (const n of [-1, 1.5, NaN, Infinity, 2 ** 53, '5']) assert.throws(() => uleb(n), /is not an unsigned integer/);
   assert.equal(hexOf(sleb(-(2n ** 63n))), '8080808080808080807f');
 });
 
@@ -40,14 +40,24 @@ test('a whole module, section by section', () => {
   ].join(''));
 });
 
+test('memory of any size the engine takes, and every type', () => {
+  assert.equal(hex('(module (import "a" "b" (func (param i32 i64 f32 f64 v128))))'), '0109' + '01' + '60057f7e7d7c7b00' + '0207' + '01' + '01610162' + '0000');
+  assert.equal(hex('(module (memory 0 0))'), '0504' + '01' + '010000');
+  assert.equal(hex('(module (memory 65536))'), '0505' + '01' + '00808004');
+});
+
 test('instructions and their immediates', () => {
   const cases = {
     '(drop (i32.const -1))': '417f1a',
     '(drop (i32.const 0xffffffff))': '417f1a',
+    '(drop (i32.const -2147483648))': '418080808078' + '1a',
+    '(drop (i64.const 0xffff_ffff_ffff_ffff))': '427f1a',
     '(drop (i64.const 0x7fff_ffff_ffff_ffff))': '42ffffffffffffffffff001a',
     '(drop (f64.const 1.5))': '44000000000000f83f1a',
     '(drop (i32.load (i32.const 0)))': '41002802001a',
     '(drop (i32.load offset=300 align=1 (i32.const 0)))': '4100' + '2800ac02' + '1a',
+    '(drop (i32.load offset=4294967295 (i32.const 0)))': '4100' + '2802ffffffff0f' + '1a',
+    '(drop (v128.const i64x2 0xffffffffffffffff 1))': 'fd0c' + 'ffffffffffffffff' + '0100000000000000' + '1a',
     '(i64.store align=2 (i32.const 0) (i64.const 0))': '41004200370100',
     '(memory.copy (i32.const 1) (i32.const 2) (i32.const 3))': '410141024103fc0a0000',
     '(memory.fill (i32.const 1) (i32.const 2) (i32.const 3))': '410141024103fc0b00',
@@ -59,10 +69,52 @@ test('instructions and their immediates', () => {
   for (const [code, bytes] of Object.entries(cases)) assert.equal(body(code), `${bytes}0b`, code);
 });
 
+test('every instruction has the opcode and the natural alignment the specification gives it', () => {
+  // 5.4 of the specification: name, opcode, and for loads and stores log2 of the alignment
+  const listed = `unreachable 00 nop 01 return 0f drop 1a select 1b memory.size 3f00 memory.grow 4000 memory.copy fc0a0000 memory.fill fc0b00
+    i32.load 2802 i64.load 2903 i32.load8_s 2c00 i32.load8_u 2d00 i32.load16_s 2e01 i32.load16_u 2f01 i64.load8_u 3100 i64.load16_u 3301 i64.load32_u 3502
+    i32.store 3602 i64.store 3703 i32.store8 3a00 i32.store16 3b01 v128.load fd0004 v128.store fd0b04
+    i32.eqz 45 i32.eq 46 i32.ne 47 i32.lt_s 48 i32.lt_u 49 i32.gt_s 4a i32.gt_u 4b i32.le_s 4c i32.le_u 4d i32.ge_s 4e i32.ge_u 4f
+    i64.eqz 50 i64.eq 51 i64.ne 52 i64.lt_s 53 i64.lt_u 54 i64.gt_s 55 i64.gt_u 56 i64.le_s 57 i64.le_u 58 i64.ge_s 59 i64.ge_u 5a
+    f64.eq 61 f64.ne 62 f64.lt 63 f64.gt 64 f64.le 65 f64.ge 66
+    i32.clz 67 i32.ctz 68 i32.popcnt 69 i32.add 6a i32.sub 6b i32.mul 6c i32.div_s 6d i32.div_u 6e i32.rem_s 6f i32.rem_u 70
+    i32.and 71 i32.or 72 i32.xor 73 i32.shl 74 i32.shr_s 75 i32.shr_u 76 i32.rotl 77 i32.rotr 78
+    i64.clz 79 i64.ctz 7a i64.popcnt 7b i64.add 7c i64.sub 7d i64.mul 7e i64.div_s 7f i64.div_u 80 i64.rem_s 81 i64.rem_u 82
+    i64.and 83 i64.or 84 i64.xor 85 i64.shl 86 i64.shr_s 87 i64.shr_u 88 i64.rotl 89 i64.rotr 8a
+    i32.wrap_i64 a7 i64.extend_i32_s ac i64.extend_i32_u ad f64.convert_i64_u ba i64.trunc_sat_f64_u fc07
+    i8x16.swizzle fd0e i8x16.splat fd0f v128.and fd4e v128.or fd50 v128.xor fd51 i16x8.extadd_pairwise_i8x16_s fd7c i16x8.extadd_pairwise_i8x16_u fd7d
+    i32x4.extadd_pairwise_i16x8_u fd7f i16x8.extend_low_i8x16_u fd8901 i16x8.extend_high_i8x16_u fd8a01 i16x8.add fd8e01 i32x4.add fdae01 i32x4.dot_i16x8_s fdba01`.split(/\s+/);
+  for (let i = 0; i < listed.length; i += 2) assert.equal(body(`(${listed[i]})`), `${listed[i + 1]}${/load|\.store/.test(listed[i]) ? '00' : ''}0b`, listed[i]); // no offset
+  assert.throws(() => body('(-)'), /unknown instruction -/);
+});
+
+test('an import, and exports of every kind, before and after what they name', () => {
+  const module = new WebAssembly.Module(assemble(parse(`(module
+    (import "host" "twice" (func $twice (param $n i32) (result i32)))
+    (import "host" "seen" (func (param i32 i64)))
+    (export "run" (func $run)) (export "state" (global $state)) (export "bytes" (memory $bytes))
+    (memory $bytes 1 2)
+    (global $other (export "other") i64 (i64.const -5))
+    (global $state (mut i32) (i32.const 1))
+    (func $run (param $n i32) (result i32) (call 1 (local.get 0) (global.get $other)) (call $twice (i32.add (local.get $n) (global.get $state))))
+    (func $begin (global.set 1 (i32.const 20)))
+    (start 3))`), { names: true }));
+  assert.deepEqual(WebAssembly.Module.imports(module), [{ module: 'host', name: 'twice', kind: 'function' }, { module: 'host', name: 'seen', kind: 'function' }]);
+  const seen = [], { exports } = new WebAssembly.Instance(module, { host: { twice: (n) => 2 * n, seen: (...args) => { seen.push(args); } } });
+  assert.deepEqual(Object.keys(exports), ['run', 'state', 'bytes', 'other']);
+  assert.equal(exports.run(1), 42);
+  assert.deepEqual([seen, exports.state.value, exports.other.value, exports.bytes.buffer.byteLength], [[[1, -5n]], 20, -5n, 65536]);
+  // in the names, functions count from the imports on: 0 is twice, 2 is run and its local 0 is n
+  const [names] = WebAssembly.Module.customSections(module, 'name');
+  assert(Buffer.from(names).toString('hex').includes('03' + '00' + '05' + Buffer.from('twice').toString('hex') + '02' + '03' + Buffer.from('run').toString('hex')));
+  assert(Buffer.from(names).toString('hex').includes('02' + '08' + '02' + '02' + '01' + '0001' + '6e' + '0300'));
+});
+
 test('blocks, labels by name and by depth, shadowed labels', () => {
   assert.equal(body('(block $a (loop $b (br_if $a (i32.const 1)) (br $b)))'), '02400340' + '41010d01' + '0c00' + '0b0b0b');
   assert.equal(body('(block $a (block $a (br $a)) (br 0))'), '02400240' + '0c00' + '0b' + '0c00' + '0b0b');
   assert.equal(body('(block $a (block $b (br_table $a $b 2 (i32.const 0))))'), '02400240' + '41000e02010002' + '0b0b0b');
+  assert.equal(body('(block $a (if $b (br_if $a (i32.const 1)) (then (br $b)) (else (br $a))))'), '0240' + '41010d00' + '0440' + '0c00' + '050c01' + '0b0b0b'); // the condition is outside
   assert.equal(body('(drop (if $x (result i32) (i32.const 1) (then (br $x (i32.const 2))) (else (i32.const 3))))'), '4101047f' + '41020c00' + '0541030b' + '1a0b');
 });
 
@@ -105,42 +157,57 @@ test('what it does not know is an error with a line number', () => {
     '(module (func $a) (func $a))': /duplicate function \$a/,
     '(module (func (param $a i32) (local $a i32)))': /duplicate local \$a/,
     '(module (func (i32.const 4294967296)))': /does not fit in i32/,
-    '(module (func (i32.const -2147483649)))': /does not fit in i32/,
+    '(module (func (i32.const -2147483649)))': /-2147483649 does not fit in i32/,
+    '(module (func (i64.const 0x1_0000_0000_0000_0000)))': /does not fit in i64/,
+    '(module (func (i32.const)))': /i32.const needs an immediate/,
+    '(module (func (i32.const (nop))))': /i32.const needs an immediate/,
     '(module (func (i32.const ten)))': /expected an integer, got ten/,
     '(module (func (i32.load align=8 (i32.const 0))))': /bad alignment 8/,
     '(module (func (i32.load align=3 (i32.const 0))))': /bad alignment 3/,
     '(module (func i32.const 1 drop))': /expected a folded instruction, got i32.const/,
     '(module (func (if (i32.const 1) (nop))))': /expected \(if condition/,
+    '(module (func (if (i32.const 1) (then) (nop))))': /expected \(if condition/,
+    '(module (func (if (i32.const 1) (then) (else) (nop))))': /expected \(if condition/,
     '(module (table 1 funcref))': /unsupported field table/,
+    '(module (func (if $a (br_if $a (i32.const 1)) (then))))': /unknown label \$a/,
     '(module (func (param i31)))': /unknown type i31/,
     '(module (func)': /unclosed \(/,
+    '\n(module\n (func)': /^line 2: unclosed \(/,
     '(module))': /unmatched \)/,
+    '(module (func\n (block\n nop)))': /^line 2: expected a folded instruction, got nop/,
     '(module (data (i32.const 0) "\\q"))': /bad escape/,
     '(module (; a comment ;))': /unexpected ";"/,
-    '(module) (module)': /expected one \(module/,
+    '\n(module) (module)': /^line 1: expected one \(module/,
     '(module func)': /expected a field, got func/,
     '(module (memory 1) (memory 1))': /only one memory/,
     '(module (memory -1))': /expected a number up to 65536, got -1/,
     '(module (memory 65537))': /expected a number up to 65536/,
     '(module (memory 2 1))': /expected \(memory least most\)/,
+    '(module (memory 1 0))': /expected \(memory least most\)/,
     '(module (memory))': /expected \(memory least most\)/,
     '(module (memory 1 2 3))': /unexpected 3/,
     '(module (func) (start 0) (start 0))': /only one start/,
+    '(module (func) (start 0 1))': /unexpected 1/,
     '(module (func $f) (start $f $f))': /unexpected \$f/,
     '(module (func) (export "f" (table 0)))': /expected \(export/,
+    '(module (func (export "a" "b")))': /unexpected a string/,
     '(module (func) (export "f"))': /expected \(export/,
     '(module (func) (export "f" (constructor 0)))': /expected \(export/,
+    '(module (func) (export "f" (func 0) 5))': /unexpected 5/,
     '(module (func) (export f (func 0)))': /expected a string, got f/,
     '(module (func (export f)))': /expected a string, got f/,
     '(module (func) (export "f" (func "0")))': /unknown function a string/,
     '(module (export "m" (memory 0)))': /unknown memory 0/,
     '(module (memory 1) (export "m" (memory 1)))': /unknown memory 1/,
     '(module (memory 1) (export "m" (memory 0 0)))': /unexpected 0/,
+    '(module (memory 1) (data (local.get 0) "a"))': /unknown local 0/,
     '(module (memory 1) (data (i32.const 0) abc))': /expected a string, got abc/,
+    '(module (global (const i32) (i32.const 1)))': /unknown type \(const/,
     '(module (global i32 (i32.const 1) (i32.const 2)))': /unexpected \(i32.const/,
     '(module (global (mut i32 i32) (i32.const 1)))': /unexpected i32/,
     '(module (global i32 (local.get 0)))': /unknown local 0/,
     '(module (import "a" "b" (func (param i32) (nop))))': /unexpected \(nop/,
+    '(module (import "a" "b" (func) 5))': /unexpected 5/,
     '(module (import "a" "b" (func)) 5)': /expected a field, got 5/,
     '(module (import "a" "b" (memory 1)))': /only function imports/,
     '(module (func (param $a i32 i32)))': /expected one type for \$a/,
@@ -172,6 +239,7 @@ test('what it does not know is an error with a line number', () => {
     '(module (func) (export $x "b" (func 0)))': /unexpected \$x/,
     '(module (func (f64.const 1e999)))': /does not fit in f64/,
     '(module (func (v128.const i8x016 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))': /bad v128 shape/,
+    '(module (func (v128.const i8x16 256 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))': /256 does not fit in i8/,
     '(module (func $ (nop)))': /expected a folded instruction, got \$$/,
     '(module (func $a[0]))': /unexpected "\["/,
     '(module\u00a0(func))': /unexpected "\u00a0"/,
@@ -179,10 +247,11 @@ test('what it does not know is an error with a line number', () => {
     '(module (memory 1) (data (i32.const 0)"a"5))': /expected a blank before 5/,
     '(module (data (i32.const 0) "a\nb"))': /unexpected "\\""/,
   };
-  for (const [text, message] of Object.entries(cases)) assert.throws(() => assemble(parse(text)), (e) => e instanceof WatError && message.test(e.message), text);
+  for (const [text, message] of Object.entries(cases)) assert.throws(() => assemble(parse(text)), (e) => e instanceof WatError && message.test(e.message) && e.message.startsWith(`line ${e.line}: `), text);
 });
 
 test('strings are UTF-8, and escapes are bytes', () => {
+  assert.equal(hex(String.raw`(module (memory 1) (data (i32.const 0) "\t\n\r\"\'\\\00\fF"))`), hex('(module (memory 1) (data (i32.const 0) "\\09\\0a\\0d\\22\\27\\5c\\00\\ff"))'));
   assert.equal(hex('(module (memory 1) (data (i32.const 0) "\u{1f600}\\e9\\t\\\\"))'), hex('(module (memory 1) (data (i32.const 0) "\\f0\\9f\\98\\80\\e9\\09\\5c"))'));
 });
 
@@ -193,7 +262,7 @@ test('comments and strings hide what is in them', () => {
 test('named constants', () => {
   const text = '(@const A 0x10)\n(@const B-C 1)\n(@const B A*4+2)\n(@const N -3) ;; note\n(module (memory 1) (func (drop (i32.load offset=A+B (i32.const B-A*2))) (drop (i32.const N))) (data (i32.const A) "A"))';
   for (const [wrong, message] of Object.entries({
-    '(@const A B)': /^line 1: cannot evaluate B/, '\n(@const A 1)\n(@const A 2)': /^line 3: duplicate constant A/, '(@const A 08x)': /expected an integer, got 08x/,
+    '(@const A B)': /^line 1: cannot evaluate B/, '\n(@const A 1)\n(@const A 2)': /^line 3: duplicate constant A/, '(@const A 08x)': /expected an integer, got 08x/, '(@const A 4294967296)': /does not fit in i32/,
     '(@const B-C 1)': /expected \(@const/, '(@const a 1)': /expected \(@const/, '(@const A 1+)': /expected \(@const/, '(@const A 1 + 2)': /expected \(@const/,
     '(@const A 1/2)': /expected \(@const/, '(@const A 2**3)': /expected \(@const/, '(@const A)': /expected \(@const/, ' (@const A 1)': /expected \(@const/,
     '(@const A 0xffffffff*0xffffffff)': /cannot evaluate/,

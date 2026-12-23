@@ -51,10 +51,10 @@ test('two literals in one entry: dense blocks, cut anywhere', () => {
   }
   // Four equally likely letters have codes of 2 and 3 bits, and still get pairs, also if the input comes in small pieces.
   const data = zlib.deflateSync(Buffer.from(Array.from({ length: 20000 }, () => r(4))), { strategy: zlib.constants.Z_HUFFMAN_ONLY });
-  shipped.reset();
-  shipped.start('zlib');
-  for (let at = 0; at < 2500; at += 100) { shipped.push(data.subarray(at, at + 100)); shipped.step(); }
-  const table = new Uint32Array(shipped.memory.buffer, c.LTAB, 1 << c.LROOT);
+  const fresh = new Inflater(); // its table holds nothing from before
+  fresh.start('zlib');
+  for (let at = 0; at < 2500; at += 100) { fresh.push(data.subarray(at, at + 100)); fresh.step(); }
+  const table = new Uint32Array(fresh.memory.buffer, c.LTAB, 1 << c.LROOT);
   assert(table.filter((e) => (e & (c.LITERAL | c.INVALID)) === (c.LITERAL | c.INVALID)).length > 1000);
 });
 
@@ -71,12 +71,13 @@ test('the numbers that the checksums rest on', () => {
 });
 
 test('checksums of any length, where they change their method too', () => {
-  const slow = (data) => { let a = 1, b = 0; for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
+  const slow = (data, a = 1, b = 0) => { for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const near = (n) => Array.from({ length: 40 }, (_, i) => n - 20 + i);
   const lengths = [...Array(80).keys(), ...near(c.FMIN), ...near(c.FMIN + c.FHIST), ...near(c.FHIST + c.FCHUNK), ...near(c.FHIST + 2 * c.FCHUNK), ...near(5552), ...near(65536)];
   for (const data of [r.bytes(70000), Buffer.alloc(70000, 255), Buffer.alloc(70000)]) for (const n of lengths) {
     const part = data.subarray(n % 7, n % 7 + n), seed = r(2 ** 32);
     assert.equal(crc32(part, seed), zlib.crc32(part, seed), `crc32 of ${n}`);
     assert.equal(adler32(part), slow(part), `adler32 of ${n}`);
+    assert.equal(adler32(part, 0xfff0fff0), slow(part, 65520, 65520), `adler32 of ${n}`); // with 255s these are the largest sums there can be
   }
 });

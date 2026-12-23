@@ -140,12 +140,44 @@ test('dynamic blocks: lengths that arrive a byte at a time, with every way to wr
   }
 });
 
+test('every way to be corrupt has a name, the same for large and for tiny steps', () => {
+  // With all of the input there the fast loop finds the mistake, with a byte at a time the careful path.
+  const counts = (nlit, ndist) => new Bits().put(1, 1).put(2, 2).put(nlit - 257, 5).put(ndist - 1, 5).done();
+  const lone = { 65: 1, 256: 2, 257: 2 }, header = (bytes) => Buffer.from(bytes, 'hex');
+  const hello = { zlib: zlib.deflateSync('hello'), gzip: zlib.gzipSync('hello') }, flip = (data, back) => { const d = Buffer.from(data); d[d.length - back] ^= 1; return d; };
+  const cases = [
+    ['bad header', header('789d'), 'zlib'], ['bad header', header('1f8b0880'), 'gzip'], ['bad header', header('1f8c0800'), 'gzip'],
+    ['bad block type', Buffer.from([7])],
+    ['stored block length and its complement disagree', stored(new Bits(), 1, [1, 2, 3], 0).done()],
+    ['too many length or distance codes', counts(287, 1)], ['too many length or distance codes', counts(257, 31)],
+    ['bad code-length code', new Bits().put(1, 1).put(2, 2).put(0, 14).put(1, 3).done()],
+    ['bad repeat of a code length', new Bits().put(1, 1).put(2, 2).put(0, 14).put(1, 3).put(1, 3).put(0, 6).put(0, 80).done()],
+    ['block without an end code', dynamic({ 65: 1, 66: 1 }, [1])],
+    ['bad literal/length code', dynamic({ 65: 1, 256: 1, 66: 1 }, [1])],
+    ['bad distance code', dynamic(lone, [1, 1, 1])],
+    ['bits that are no literal or length', dynamic({ 256: 1 }, [1], (bits) => bits.put(1, 1))], ['bits that are no literal or length', fixed().code([0xc6, 8]).done()],
+    ['bits that are no distance', fixed().code(LETTER(0)).code([1, 7]).code([30, 5]).done()], ['bits that are no distance', dynamic(lone, [1], (bits, lit) => bits.code(lit[65]).code(lit[257]).put(1, 1))],
+    ['distance reaches back before the start', fixed().code(LETTER(0)).code([1, 7]).code([1, 5]).done()],
+    ['checksum does not match', flip(hello.zlib, 1), 'zlib'], ['checksum does not match', flip(hello.gzip, 5), 'gzip'], ['length does not match', flip(hello.gzip, 1), 'gzip'],
+  ];
+  for (const [reason, data, format = 'raw'] of cases) for (const size of [65536, 1]) {
+    const padded = Buffer.concat([data, Buffer.alloc(400)]);
+    inflater.reset();
+    inflater.start(format);
+    const all = () => { for (let at = 0; ;) if (inflater.step(size) === 'input') { assert(at < padded.length, reason); at += inflater.push(padded.subarray(at, at + size)); } };
+    assert.throws(all, { code: 'CORRUPT', message: `the stream is corrupt: ${reason}` });
+  }
+});
+
 test('zlib headers', () => {
   const body = zlib.deflateSync('hello').subarray(2);
   const headers = { '789c': 'ok', '7801': 'ok', '78da': 'ok', '081d': 'ok', '789d': 'corrupt', '799c': 'corrupt', '881c': 'corrupt' };
   for (const [header, outcome] of Object.entries(headers)) expect(outcome, Buffer.concat([Buffer.from(header, 'hex'), body]), 'zlib');
+  // every method and window size there is a number for, with the check bits that go with it
+  for (let first = 0; first < 256; first++) for (const flags of [0, 0x80]) expect((first & 0x8f) === 8 ? 'ok' : 'corrupt', Buffer.concat([Buffer.from([first, flags + (31 - (first * 256 + flags) % 31) % 31]), body]), 'zlib');
   expect('NEEDS_DICTIONARY', zlib.deflateSync('hello', { dictionary: Buffer.from('hell') }), 'zlib');
-  expect('truncated', Buffer.from('78bb0102', 'hex'), 'zlib'); // inside the dictionary's id
+  for (const header of ['78bb', '78bb0102', '78bb010203']) expect('truncated', Buffer.from(header, 'hex'), 'zlib'); // inside the dictionary's id
+  expect('NEEDS_DICTIONARY', Buffer.from('78bb01020304', 'hex'), 'zlib');
   expect('truncated', Buffer.alloc(0), 'zlib');
 });
 

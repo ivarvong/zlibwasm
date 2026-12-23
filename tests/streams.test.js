@@ -62,8 +62,9 @@ test('nothing at all happens before somebody reads', async () => {
 });
 
 test('instances are used again, however a stream or a call ends, and four are kept', async () => {
-  const { Instance } = WebAssembly;
-  let made = 0;
+  const { Instance, Module } = WebAssembly;
+  let made = 0, compiled = 0;
+  WebAssembly.Module = class extends Module { constructor(...args) { super(...args); compiled++; } };
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); made++; } };
   try {
     const open = (n) => Array.from({ length: n }, () => quiet(inflateStream('zlib')));
@@ -88,7 +89,8 @@ test('instances are used again, however a stream or a call ends, and four are ke
     assert.equal(made, 5);
     await close(open(9));
     assert.equal(made, 10);
-  } finally { WebAssembly.Instance = Instance; }
+    assert.equal(compiled, 0); // the module is there since the first test, and goes for all
+  } finally { Object.assign(WebAssembly, { Instance, Module }); }
 });
 
 test('a write is done with its chunk when it settles', async () => {
@@ -187,14 +189,28 @@ test('cancel, abort and chunks of the wrong type settle everything', async () =>
     await assert.rejects(soon(all.result), reason);
     await soon(Promise.allSettled([...pending, all.reader.closed, all.writer.closed]));
   }
-  const { reader, result } = quiet(inflateStream('zlib'));
-  await reader.cancel();
-  await assert.rejects(soon(result), { name: 'AbortError' });
+  for (const reason of [undefined, 0, '', false]) { // a reason may be anything, and only if there is none do we give one
+    const cancelled = quiet(inflateStream('zlib')), aborted = quiet(inflateStream('zlib'));
+    await cancelled.reader.cancel(reason);
+    await aborted.writer.abort(reason);
+    for (const { result } of [cancelled, aborted]) await assert.rejects(soon(result), (error) => (reason === undefined ? error.name === 'AbortError' && /^The (readable side was cancelled|writable side was aborted)$/.test(error.message) : error === reason));
+  }
 
   const stream = quiet(inflateStream('zlib'));
-  stream.writer.write('text').catch(() => {});
+  await assert.rejects(soon(stream.writer.write('text')), TypeError);
   await assert.rejects(soon(stream.reader.read()), TypeError);
   await assert.rejects(soon(stream.result), TypeError);
+});
+
+test('all may be written and closed before anybody reads', async () => {
+  for (const [data, open, expected] of [[compressed.zlib, () => inflateStream('zlib'), plain], [compressed.gzip, gunzipStream, plain], [compressed.zlib.subarray(0, 100), () => inflateStream('zlib'), 'TRUNCATED'], [undefined, () => inflateStream('zlib'), 'TRUNCATED']]) {
+    const { writer, reader, result } = quiet(open()), settled = [...(data ? [writer.write(data)] : []), writer.close()];
+    settled.forEach((p) => p.catch(() => {}));
+    await turn();
+    const parts = [], reading = (async () => { for (let next; !(next = await reader.read()).done;) parts.push(next.value); })();
+    if (expected === 'TRUNCATED') for (const p of [reading, result, settled.at(-1)]) await assert.rejects(soon(p), failsWith('TRUNCATED'));
+    else { await soon(Promise.all([reading, ...settled])); assert(Buffer.concat(parts).equals(expected)); }
+  }
 });
 
 test('abort does not wait for a write in progress, nor that for a reader', async () => {

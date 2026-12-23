@@ -40,6 +40,22 @@ test('streams back to back, each with a header, from input in pieces of any size
   }
 });
 
+test('start sets everything back, whatever came before', () => {
+  const inflater = new Inflater();
+  const blank = (inputCrc) => assert.deepEqual([inflater.outputEnd - inflater.outputStart, inflater.consumed, inflater.produced, inflater.inputCrc], [0, 0, 0, inputCrc]);
+  for (let i = 0; i < 3; i++) {
+    inflater.push(zlib.deflateSync('some output'));
+    inflater.start('zlib');
+    blank(0);
+    assert.equal(inflater.step(), 'done');
+    assert.equal(inflater.inputCrc, 0); // nobody asked for it
+    inflater.start('raw', { inputCrc: 5 });
+    blank(5);
+    assert.equal(inflater.step(), 'input');
+    blank(5);
+  }
+});
+
 test('output is a range of memory, and that never moves', () => {
   const inflater = new Inflater(), { memory } = inflater, plain = r.bytes(300000), data = zlib.deflateSync(plain);
   let at = 0, made = 0;
@@ -47,6 +63,7 @@ test('output is a range of memory, and that never moves', () => {
   for (let state; state !== 'done';) {
     state = inflater.step(5000);
     assert.equal(inflater.memory, memory);
+    for (const view of [inflater.output, inflater.unread]) assert.equal(view.buffer, memory.buffer); // and no copy
     assert.equal(plain.compare(memory, inflater.outputStart, inflater.outputEnd, made, made + inflater.outputEnd - inflater.outputStart), 0);
     made += inflater.output.length;
     if (state === 'input') at += inflater.push(data.subarray(at));
@@ -96,10 +113,13 @@ test('start refuses what it does not know, and a CRC that is none', () => {
 
 test('a step takes at most 64 KiB in and makes at most 64 KiB, whatever the budget', () => {
   const inflater = new Inflater(), data = zlib.deflateSync(Buffer.alloc(300000));
-  inflater.push(data);
-  inflater.start('zlib');
-  assert.equal(inflater.step(1e9), 'more');
-  assert(inflater.output.length <= 65536);
+  for (const budget of [1e9, 65537, 65536, undefined]) {
+    inflater.reset();
+    inflater.push(data);
+    inflater.start('zlib');
+    assert.equal(inflater.step(budget), 'more');
+    assert.equal(inflater.output.length, 65536);
+  }
 });
 
 test('counts beyond 4 GiB are put together from both halves', () => {
@@ -129,6 +149,18 @@ test('after a refused start, and after reset, nothing of the last stream is left
   past();
   inflater.reset();
   nothing();
+});
+
+test('not a byte more than maxOutput or expectedSize, also if that is nothing', () => {
+  const inflater = new Inflater(), data = zlib.deflateSync('abc');
+  for (const [options, code] of [[{ maxOutput: 0 }, 'OUTPUT_LIMIT'], [{ expectedSize: 0 }, 'SIZE_MISMATCH'], [{ maxOutput: 2 }, 'OUTPUT_LIMIT'], [{ expectedSize: 2, maxOutput: 9 }, 'SIZE_MISMATCH']]) {
+    inflater.reset();
+    inflater.push(data);
+    inflater.start('zlib', options);
+    assert.throws(() => inflater.step(), failsWith(code));
+    assert.equal(Buffer.from(inflater.output).toString(), 'abc'.slice(0, options.expectedSize ?? options.maxOutput));
+    assert.equal(inflater.produced, options.expectedSize ?? options.maxOutput);
+  }
 });
 
 test('an error stays until the next start', () => {
@@ -170,6 +202,27 @@ test('a budget bounds the blocks of a step too, not only its bytes', () => {
   inflater.start('raw');
   for (steps = 1; inflater.step() !== 'input';) steps++;
   assert(steps >= 52000 / 64, `${steps} steps`);
+  assert(steps <= 52000 / 60, `${steps} steps`); // and it is not used up before its time
+});
+
+test('entries for two literals count too, if they are made', () => {
+  // Each block makes 2100 bytes, just enough for the decoder to look whether that is worth it. It is for codes
+  // of 2 bits: then a step of 16 KiB has room for 5 or 6 blocks of 1 + 2 KiB. For codes of 8 bits its output is what fills it.
+  for (const [distinct, least, most] of [[2, 20, 24], [128, 16, 20]]) {
+    const bits = new Bits(), litlens = Array(257).fill(0), blocks = 100, inflater = new Inflater();
+    for (let i = 0; i < distinct; i++) litlens[i] = Math.log2(distinct) + 1;
+    litlens[256] = 1;
+    for (let b = 1; b <= blocks; b++) {
+      const [literal] = dynamicHeader(bits, b === blocks ? 1 : 0, litlens, [1]);
+      for (let i = 0; i < 2100; i++) bits.code(literal[i % distinct]);
+      bits.code(literal[256]);
+    }
+    const data = bits.done();
+    let steps = 0, state;
+    inflater.start('raw');
+    for (let at = 0; state !== 'done'; at += inflater.push(data.subarray(at))) { state = inflater.step(16384); if (inflater.output.length) steps++; }
+    assert(steps >= least && steps <= most, `${steps} steps for ${distinct} literals`);
+  }
 });
 
 test('two inflaters do not know of each other', () => {
