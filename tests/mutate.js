@@ -30,11 +30,13 @@ const root = fileURLToPath(new URL('..', import.meta.url)), read = (file) => fs.
 const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? otherwise;
 
 // The test files that can notice a mutant, quickest first. package.test.js would notice
-// every change to the size of the module, by the number in the README. That is no merit.
+// every change to the size of the module, by the number in the README, and some to the
+// types where there is a TypeScript. That is no merit.
+const SKIP = 'numbers in the README|types in lib/';
 const TARGETS = {
-  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'package', 'tables', 'module', 'checksums', 'states', 'rfc', 'random'], skip: 'numbers in the README' },
+  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'package', 'tables', 'module', 'checksums', 'states', 'rfc', 'random'] },
   js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'streams', 'work', 'module'] },
-  asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'], skip: 'numbers in the README' },
+  asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'] },
 };
 const LIMIT = 45_000, QUICK_LIMIT = 30_000; // ms, far more than they take, also on a busy machine
 const MOST = 2 ** 30; // bytes of memory; the tests stay below a third of it
@@ -201,9 +203,9 @@ class Slot {
   }
 
   /** Run one test file: undefined if it passes, or else the name of the first test that fails. */
-  test(name, skip) {
+  test(name) {
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, ['--test-reporter=tap', ...(skip ? [`--test-skip-pattern=${skip}`] : []), `tests/${name}.test.js`], { cwd: this.dir, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      const child = spawn(process.execPath, ['--test-reporter=tap', `--test-skip-pattern=${SKIP}`, `tests/${name}.test.js`], { cwd: this.dir, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
       const kill = this.stop = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it is gone */ } }; // with whatever it has started
       let out = '', verdict;
       const timer = setTimeout(() => { verdict = 'timeout'; kill(); }, LIMIT);
@@ -215,14 +217,14 @@ class Slot {
 
   /** @returns {Promise<{ verdict: string, by?: string }>} */
   async run(mutant, tests) {
-    const { target } = mutant, { skip } = TARGETS[target], changed = files(target, mutant.text());
+    const { target } = mutant, changed = files(target, mutant.text());
     if (typeof changed === 'string') return { verdict: changed };
     const quick = target === 'wat' && !option('again') ? await this.quick(mutant.text()) : undefined;
     if (quick) return { verdict: 'killed', by: `quick: ${quick}` };
     const write = (all) => { for (const [file, content] of Object.entries(all)) fs.writeFileSync(path.join(this.dir, file), content); };
     write(changed);
     try {
-      for (const name of tests ?? TARGETS[target].tests) { const failed = await this.test(name, skip); if (failed) return { verdict: 'killed', by: `${name}: ${failed}` }; }
+      for (const name of tests ?? TARGETS[target].tests) { const failed = await this.test(name); if (failed) return { verdict: 'killed', by: `${name}: ${failed}` }; }
       const reason = excuse(mutant);
       return reason && !tests ? { verdict: 'excused', by: reason } : { verdict: 'survived' };
     } finally { if (!process.argv.includes('--show')) write(Object.fromEntries(Object.keys(changed).map((f) => [f, fs.readFileSync(path.join(root, f))]))); }
@@ -240,6 +242,9 @@ async function main() {
   if (process.argv.includes('--list')) return todo.forEach(print);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(1));
   const count = {}, total = todo.length;
+  const sound = new Slot(); // what fails without a mutant would seem to notice every one
+  for (const name of new Set(targets.flatMap((target) => tests ?? TARGETS[target].tests))) { const failed = await sound.test(name); if (failed) throw new Error(`${name}.test.js fails as it is: ${failed}`); }
+  sound.close();
   await Promise.all(Array.from({ length: Math.min(Number(option('jobs', 2)), total) }, async () => {
     const slot = new Slot();
     for (let mutant; (mutant = todo.shift());) {

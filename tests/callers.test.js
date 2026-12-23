@@ -137,7 +137,7 @@ test('a chunk that is detached half-way is an error too, even if the stream coul
   structuredClone(chunk.buffer, { transfer: [chunk.buffer] });
   writer.close().catch(() => {});
   await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
-  await assert.rejects(soon(write), TypeError);
+  await assert.rejects(soon(write), { name: 'TypeError', message: 'the ArrayBuffer of a chunk was detached or resized before its write had settled' });
   await assert.rejects(soon(result), TypeError);
 });
 

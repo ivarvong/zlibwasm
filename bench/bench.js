@@ -61,20 +61,23 @@ for (let i = 0; i < 256; i++) rare[i] = 15;
 for (let i = 0; i < 7; i++) rare[256 + i] = i + 1;
 for (let i = 0; i < 14; i++) few[i] = far[29 - i] = i + 1;
 few[256] = few[257] = far[13] = far[14] = 15;
+const emptyBlock = (bits) => { const [literal] = dynamicHeader(bits, 0, rare, far); bits.code(literal[256]); };
+const slowCodes = (bits) => { // no telling which one is next, and only the short ones are in the first level
+  const mixed = Array.from({ length: 286 }, (_, i) => [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 2, 3, 4][i] ?? (i < 273 ? 12 : i < 275 ? 5 : 0));
+  const [literal] = dynamicHeader(bits, 0, mixed, [1, 1]);
+  return fill(bits, () => bits.code(literal[r(2) ? r(14) : 17 + r(230)]));
+};
 const hostile = {
   'text': zlib.deflateRawSync(text(MiB)),
   'machine code': zlib.deflateRawSync(executable.subarray(0, MiB)),
   'empty blocks, fixed code': fill(new Bits(), (bits) => bits.put(0, 1).put(1, 2).put(0, 7)),
-  'empty blocks, full tables': fill(new Bits(), (bits) => { const [literal] = dynamicHeader(bits, 0, rare, far); bits.code(literal[256]); }),
+  'empty blocks, full tables': fill(new Bits(), emptyBlock),
   'blocks that just pay for pairs': (() => { // each a bit longer than TRIAL in src/inflate.wat
     const short = Array.from({ length: 286 }, (_, i) => (i < 2 ? 2 : i < 4 ? 3 : i < 260 ? 10 : 0));
     return fill(new Bits(), (bits) => { const [literal] = dynamicHeader(bits, 0, short, Array(30).fill(0)); for (let i = 0; i < 2100; i++) bits.code(literal[r(4)]); bits.code(literal[256]); });
   })(),
-  'codes of 5 and 12 bits': (() => { // no telling which one is next, and only the short ones are in the first level
-    const mixed = Array.from({ length: 286 }, (_, i) => [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 2, 3, 4][i] ?? (i < 273 ? 12 : i < 275 ? 5 : 0));
-    const bits = new Bits(), [literal] = dynamicHeader(bits, 0, mixed, [1, 1]);
-    return fill(bits, () => bits.code(literal[r(2) ? r(14) : 17 + r(230)]));
-  })(),
+  'codes of 5 and 12 bits': slowCodes(new Bits()),
+  'full tables, then such codes': (() => { const bits = new Bits(); for (let i = 0; i < 54; i++) emptyBlock(bits); return slowCodes(bits); })(),
   'literals of 15 bits': (() => { const bits = new Bits(), [literal] = dynamicHeader(bits, 0, rare, far); return fill(bits, () => bits.code(literal[r(256)])); })(),
   'matches of 15 + 15 bits': (() => {
     const bits = new Bits(), [literal, distance] = dynamicHeader(bits, 0, few, far);
