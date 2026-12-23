@@ -141,6 +141,18 @@ test('a chunk that is detached half-way is an error too, even if the stream coul
   await assert.rejects(soon(result), TypeError);
 });
 
+test('nor is a chunk that is resized half-way, if it is the last one', { todo: '`divert` does not ask whether the chunk is whole' }, async () => {
+  const packed = zlib.deflateRawSync(Buffer.alloc(2e5)), buffer = new ArrayBuffer(packed.length + 100, { maxByteLength: 1000 }), chunk = new Uint8Array(buffer), got = [];
+  chunk.set(packed);
+  const { writable, readable, result } = inflateStream('raw', { onTrailing(bytes) { got.push(...bytes); } }), writer = writable.getWriter(), reader = readable.getReader(), write = writer.write(chunk);
+  for (const promise of [write, result, writer.closed, reader.closed]) promise.catch(() => {});
+  await soon(reader.read());
+  buffer.resize(packed.length + 300);
+  await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
+  await assert.rejects(soon(write), TypeError);
+  assert.equal(got.length, 0);
+});
+
 test('timers fire while a bomb goes off', async () => {
   // writer and reader have all they need, so nothing here waits for the event loop
   const bomb = zlib.deflateRawSync(Buffer.alloc(2 ** 25)), { writable, readable, result } = inflateStream('raw'), writer = writable.getWriter(), reader = readable.getReader(), reason = new Error('took too long');

@@ -2,7 +2,7 @@
 // README says is so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import * as zlibwasm from 'zlibwasm';
 import { constants } from '../tools/wat.js';
@@ -37,6 +37,12 @@ test('the declarations name exactly what there is', () => {
   const members = [...types.slice(types.indexOf('export class Inflater ')).split('\n}\n')[0].matchAll(/^  (?:readonly )?(\w+)[(:?]/gm)].map(([, name]) => name);
   const { Inflater } = zlibwasm, actual = [...Object.getOwnPropertyNames(Inflater.prototype), ...Object.keys(new Inflater())];
   assert.deepEqual(members.sort(), actual.sort());
+});
+
+const tsc = spawnSync('tsc', ['--version']).status === 0;
+test('the types in lib/ are right, where there is a TypeScript to ask', { skip: !tsc && 'no tsc', todo: '`bytes` returns an ArrayBufferView' }, () => {
+  const { status, stdout } = spawnSync('tsc', ['-p', 'jsconfig.json'], { cwd: root, encoding: 'utf8' });
+  assert.equal(status, 0, stdout);
 });
 
 test('the entry for Workers takes the module from an import, and compiles nothing', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {

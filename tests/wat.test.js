@@ -40,6 +40,10 @@ test('a whole module, section by section', () => {
   ].join(''));
 });
 
+test('functions of the same type share it, and no others do', () => {
+  assert.equal(hex('(module (func (param i32)) (func (param i32) (local i64)) (func (result i32) (i32.const 0)) (func (param i32) (result i32) (local.get 0)))').slice(0, 46), '010e03' + '60017f00' + '6000017f' + '60017f017f' + '0305' + '0400000102');
+});
+
 test('memory of any size the engine takes, and every type', () => {
   assert.equal(hex('(module (import "a" "b" (func (param i32 i64 f32 f64 v128))))'), '0109' + '01' + '60057f7e7d7c7b00' + '0207' + '01' + '01610162' + '0000');
   assert.equal(hex('(module (memory 0 0))'), '0504' + '01' + '010000');
@@ -238,6 +242,7 @@ test('what it does not know is an error with a line number', () => {
     '(module (import $x "a" "b" (func)))': /unexpected \$x/,
     '(module (func) (export $x "b" (func 0)))': /unexpected \$x/,
     '(module (func (f64.const 1e999)))': /does not fit in f64/,
+    '(module (func (v128.const i32x2 1 2)))': /bad v128 shape/,
     '(module (func (v128.const i8x016 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))': /bad v128 shape/,
     '(module (func (v128.const i8x16 256 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))': /256 does not fit in i8/,
     '(module (func $ (nop)))': /expected a folded instruction, got \$$/,

@@ -82,6 +82,10 @@ test('maxOutput and expectedSize hold together', () => {
   assert.throws(() => inflate({ expectedSize: n, maxOutput: n - 1 }), failsWith('OUTPUT_LIMIT'));
   for (const wrong of [0, n - 1, n + 1]) assert.throws(() => inflate({ expectedSize: wrong }), failsWith('SIZE_MISMATCH'));
   assert.equal(inflateSync(zlib.deflateSync(''), 'zlib', { maxOutput: 0, expectedSize: 0 }).output.length, 0);
+  // a limit is broken by a byte, not by the header of a stored block that promises more of them
+  const stored = zlib.deflateSync('abcdef', { level: 0 }), cut = (end) => () => inflateSync(stored.subarray(0, 7 + end), 'zlib', { maxOutput: 3 });
+  assert.throws(cut(3), failsWith('TRUNCATED'));
+  assert.throws(cut(4), failsWith('OUTPUT_LIMIT'));
 });
 
 test('stops at 32 MiB unless told otherwise, and says so', () => {
@@ -123,6 +127,9 @@ test('one array if the size is known, and few if it is not', () => {
   }
   const before = Buffer.concat([Buffer.alloc(2e6), zlib.deflateSync('a small record')]); // nor does it count what comes before the stream
   assert(allocations(() => assert.throws(() => inflateSync(before, 'zlib', { offset: 2e6, expectedSize: 2 ** 30, maxOutput: Infinity }), failsWith('SIZE_MISMATCH'))).all < 1000);
+  const steps = Buffer.concat([Buffer.alloc(2e6), zlib.deflateSync(Buffer.alloc(100000))]); // room is made after the first step, and that record has only one
+  assert(allocations(() => assert.throws(() => inflateSync(steps, 'zlib', { offset: 2e6, expectedSize: 2 ** 30, maxOutput: Infinity }), failsWith('SIZE_MISMATCH'))).all < 3 * 100000);
+  assert.deepEqual(allocations(() => gunzipSync(data.gzip, { maxOutput: n })).sizes.filter((size) => size > 4), [n]); // as much as is allowed is allowed
   const middling = zlib.deflateSync(big.subarray(0, 100000)); // two steps
   assert(allocations(() => inflateSync(middling, 'zlib')).all <= 3 * 100000);
   // 258 bytes from 2 bits is as good as it gets, and that is believed
@@ -153,6 +160,14 @@ test('nothing is copied but for what goes into the inflater and what comes out',
     await writing;
     assert(copied <= 4 + 300000, `${copied} bytes`);
   } finally { delete Uint8Array.prototype.slice; }
+});
+
+test('a small stream does not pay for what lies behind it', () => {
+  const small = zlib.deflateSync('one of many objects in a pack'), pack = Buffer.concat([small, Buffer.alloc(200000)]), { set } = Uint8Array.prototype;
+  let copied = 0;
+  Uint8Array.prototype.set = function (from, at) { copied += from.length; set.call(this, from, at); };
+  try { inflateSync(pack, 'zlib'); } finally { delete Uint8Array.prototype.set; }
+  assert(copied >= small.length && copied <= 4096, `${copied} bytes went in`);
 });
 
 test('many small members do not cost more memory than their output', () => {

@@ -295,6 +295,35 @@ test('input that makes no output does not hold up the event loop', async () => {
   }
 });
 
+test('the event loop gets a turn for every 4 MiB, and no more often', async () => {
+  // a turn is cheap in Node, but 4 ms in a browser: after every step it would be most of the time
+  const real = globalThis.setImmediate, data = zlib.deflateSync(Buffer.alloc(2 ** 25)), { writer, reader } = quiet(inflateStream('zlib'));
+  let turns = 0;
+  globalThis.setImmediate = (...args) => { turns++; return real(...args); };
+  try { writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await soon(reader.read())).done); } finally { globalThis.setImmediate = real; }
+  assert(turns >= 7 && turns <= 10, `${turns} turns for 32 MiB`);
+});
+
+test('nor do many small chunks hold it up', async () => {
+  const real = globalThis.setImmediate, { writer, reader } = quiet(inflateStream('gzip')), one = Uint8Array.of(1); // a name without end, byte by byte
+  let turns = 0;
+  reader.read().catch(() => {});
+  await soon(writer.write(Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0])));
+  globalThis.setImmediate = (...args) => { turns++; return real(...args); };
+  try { for (let i = 0; i < 3000; i++) await writer.write(one); } finally { globalThis.setImmediate = real; }
+  assert(turns >= 3 && turns <= 30, `${turns} turns for 3000 chunks`);
+  await reader.cancel();
+});
+
+test('where there is no setImmediate, a turn does not wait for a timer', { todo: 'browsers let a hidden page have its timers once a second, which is 4 MiB per second' }, async () => {
+  const { setImmediate, setTimeout } = globalThis, data = zlib.deflateSync(Buffer.alloc(2 ** 25)), { writer, reader } = quiet(inflateStream('zlib'));
+  let timers = 0;
+  globalThis.setImmediate = undefined;
+  globalThis.setTimeout = (...args) => { timers++; return setTimeout(...args); };
+  try { writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await reader.read()).done); } finally { Object.assign(globalThis, { setImmediate, setTimeout }); }
+  assert.equal(timers, 0);
+});
+
 test('limits that contradict each other fail as other limits do', async () => {
   const { reader, result } = quiet(inflateStream('zlib', { expectedSize: 10, maxOutput: 5 }));
   await assert.rejects(soon(reader.read()), failsWith('OUTPUT_LIMIT'));
