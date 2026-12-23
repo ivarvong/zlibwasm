@@ -40,7 +40,7 @@ test('the declarations name exactly what there is', () => {
 });
 
 const tsc = spawnSync('tsc', ['--version']).status === 0;
-test('the types in lib/ are right, where there is a TypeScript to ask', { skip: !tsc && 'no tsc', todo: '`bytes` returns an ArrayBufferView' }, () => {
+test('the types in lib/ are right, where there is a TypeScript to ask', { skip: !tsc && 'no tsc' }, () => {
   const { status, stdout } = spawnSync('tsc', ['-p', 'jsconfig.json'], { cwd: root, encoding: 'utf8' });
   assert.equal(status, 0, stdout);
 });

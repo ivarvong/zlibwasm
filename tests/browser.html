@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>zlibwasm in this browser</title>
+<meta name="claude:search" content="Test page for zlibwasm, an inflate library in WebAssembly. It runs some 350,000 small zlib, gzip and raw deflate streams in the browser it is opened in, checks each against a second decoder, and shows the verdict, the speed and a result to copy. A blue and white test report with one row per test.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b1020,#eef2ff);--zone:light-dark(#eef2ff,#151b33);--bar:light-dark(#1240e0,#7f9cff);--bad:light-dark(#b3001b,#ff8a94);--head:#1240e0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--head);color:#fff;padding:28px 16px 32px}
+header>*,main{max-width:900px;margin-inline:auto}
+h1{font:600 clamp(32px,7vw,48px)/1.05 "Space Grotesk",system-ui,sans-serif;margin-block:0 12px}
+header p{margin-block:0;max-width:62ch}
+#count{font:600 22px/1.3 "Space Grotesk",system-ui,sans-serif;margin-bottom:6px}
+main{padding:20px 16px 40px}
+ol{list-style:none;margin:0 0 20px;padding:0;display:grid;gap:6px}
+li{background:linear-gradient(var(--bar),var(--bar)) 0 100%/var(--share,0%) 3px no-repeat var(--zone);padding:10px 12px;display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between}
+li span:first-child{font-weight:600}
+li.bad{color:var(--bad)}li.bad code{flex-basis:100%;overflow-wrap:anywhere;font-size:13px}
+button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 20px;border:0;background:var(--head);color:#fff;cursor:pointer}
+button:focus-visible{outline:3px solid var(--bar);outline-offset:3px}
+button[disabled]{opacity:.5}
+</style>
+</head>
+<body>
+<header>
+<h1 id="verdict">Testing…</h1>
+<p id="count">Starting</p>
+<p>zlibwasm inflates each stream here, in this browser, and a slow second decoder that shares no code with it says what must come out.</p>
+</header>
+<main>
+<ol id="rows"></ol>
+<button id="copy" disabled>Copy the result</button>
+</main>
+<script type="module">
+// Needs a server, such as python3 -m http.server in the root of the repository; then open /tests/browser.html
+const $ = (id) => document.getElementById(id), results = [], script = new URL('./browser.js', location.href);
+const parts = 16;
+function say(result) {
+  if (result === 'over') {
+    const bad = results.filter((r) => !r.ok).length;
+    $('verdict').textContent = bad ? `${bad} of ${results.length} failed` : 'All passed';
+    $('copy').disabled = false;
+    return;
+  }
+  results.push(result);
+  const { name, ok, ms, streams, note, error } = result, li = document.createElement('li'), add = (tag, text) => { li.append(Object.assign(document.createElement(tag), { textContent: text })); };
+  add('span', name);
+  add('span', ok ? note ?? `${streams ? `${streams.toLocaleString('en')} streams, ` : ''}${(ms / 1000).toFixed(1)} s` : 'failed');
+  if (!ok) { li.className = 'bad'; add('code', error); }
+  $('rows').append(li);
+  const most = Math.max(...results.map((r) => r.ms));
+  [...$('rows').children].forEach((row, i) => row.style.setProperty('--share', `${100 * results[i].ms / most}%`));
+  $('count').textContent = `${results.reduce((n, r) => n + (r.streams ?? 0), 0).toLocaleString('en')} streams, ${results.length} of ${parts} tests done`;
+}
+const here = async () => { const { suite } = await import(script); await suite(say); say('over'); };
+const failed = (error) => say({ name: 'loading the tests', ok: false, ms: 0, error: String(error?.message ?? error) }) ?? say('over');
+$('copy').onclick = async () => {
+  const text = [navigator.userAgent, ...results.map((r) => `${r.ok ? 'ok  ' : 'FAIL'} ${r.name}: ${r.error ?? r.note ?? `${r.streams ?? ''} ${r.ms} ms`}`)].join('\n');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; } catch { const area = Object.assign(document.createElement('textarea'), { value: text, rows: 12, style: 'width:100%;margin-top:12px' }); $('copy').after(area); area.select(); }
+};
+try {
+  const worker = new Worker(script, { type: 'module' });
+  worker.onmessage = ({ data }) => say(data);
+  worker.onerror = (event) => { worker.terminate(); if (!results.length) here().catch(failed); else failed(event); }; // no module workers here
+} catch { here().catch(failed); }
+</script>
+</body>
+</html>

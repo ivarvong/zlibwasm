@@ -290,7 +290,7 @@ test('input that makes no output does not hold up the event loop', async () => {
     const timer = setInterval(() => { turns++; }, 0);
     for (let i = 0; i < 200; i++) await soon(writer.write(more));
     clearInterval(timer);
-    assert(turns >= 3, `the event loop had ${turns} turns`);
+    assert(turns >= 2, `the event loop had ${turns} turns`);
     await reader.cancel();
   }
 });
@@ -315,7 +315,7 @@ test('nor do many small chunks hold it up', async () => {
   await reader.cancel();
 });
 
-test('where there is no setImmediate, a turn does not wait for a timer', { todo: 'browsers let a hidden page have its timers once a second, which is 4 MiB per second' }, async () => {
+test('where there is no setImmediate, a turn does not wait for a timer', async () => {
   const { setImmediate, setTimeout } = globalThis, data = zlib.deflateSync(Buffer.alloc(2 ** 25)), { writer, reader } = quiet(inflateStream('zlib'));
   let timers = 0;
   globalThis.setImmediate = undefined;

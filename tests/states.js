@@ -257,9 +257,10 @@ export function shrink(list, fails) {
 }
 
 /** `rounds` sequences from a seed, or until `end()`. Throws with a short list of calls if one fails. */
-export function campaign(seed, used, twin, end) {
+export async function campaign(seed, used, twin, end) {
   const r = random(seed);
   for (let round = 0; !end(round); round++) {
+    if (round % 100 === 99) await new Promise((resolve) => setImmediate(resolve)); // or Node 24 keeps the memory of every inflater
     const list = calls(r, 1 + r(60)), failure = (l) => { try { play(l, used, twin); } catch (error) { return error; } }, first = failure(list);
     if (!first) continue;
     const kind = (error) => error?.message.split('\n')[0].replace(/\d+/g, ''), short = shrink(list, (l) => kind(failure(l)) === kind(first)), error = failure(short);
@@ -276,7 +277,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const used = process.argv.includes('--bounds') ? new Opened(boundsChecked().wasm) : Opened.from(module), until = Date.now() + seconds * 1000;
   try {
     if (ops) play(JSON.parse(ops), used, Opened.from(module));
-    else campaign(seed, used, Opened.from(module), () => Date.now() > until);
+    else await campaign(seed, used, Opened.from(module), () => Date.now() > until);
     console.log(`seed ${seed}: ${JSON.stringify(count)}, no difference`);
   } catch (error) { console.error(`${error.message}\n${error.stack}`); process.exitCode = 1; }
 }

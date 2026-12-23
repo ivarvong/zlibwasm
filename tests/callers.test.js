@@ -141,7 +141,7 @@ test('a chunk that is detached half-way is an error too, even if the stream coul
   await assert.rejects(soon(result), TypeError);
 });
 
-test('nor is a chunk that is resized half-way, if it is the last one', { todo: '`divert` does not ask whether the chunk is whole' }, async () => {
+test('nor is a chunk that is resized half-way, if it is the last one', async () => {
   const packed = zlib.deflateRawSync(Buffer.alloc(2e5)), buffer = new ArrayBuffer(packed.length + 100, { maxByteLength: 1000 }), chunk = new Uint8Array(buffer), got = [];
   chunk.set(packed);
   const { writable, readable, result } = inflateStream('raw', { onTrailing(bytes) { got.push(...bytes); } }), writer = writable.getWriter(), reader = readable.getReader(), write = writer.write(chunk);

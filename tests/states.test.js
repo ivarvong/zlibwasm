@@ -9,9 +9,9 @@ import { random } from './streams.js';
 
 const module = Opened.module(), rounds = (n) => (round) => round === n;
 
-test('random calls fare the same on an inflater with a past', () => { campaign(1, Opened.from(module), Opened.from(module), rounds(60)); });
+test('random calls fare the same on an inflater with a past', async () => { await campaign(1, Opened.from(module), Opened.from(module), rounds(60)); });
 
-test('and no stream reads a byte that it has not written', () => { campaign(2, new Opened(boundsChecked().wasm), Opened.from(module), rounds(10)); });
+test('and no stream reads a byte that it has not written', async () => { await campaign(2, new Opened(boundsChecked().wasm), Opened.from(module), rounds(10)); });
 
 test('no match reaches back before its own stream', () => {
   const used = Opened.from(module), { inflater } = used, r = random(3);
@@ -43,15 +43,15 @@ test('a match does reach 32 KiB back, also when the window has just moved', () =
   }
 });
 
-test('the comparison does find what start forgets, and what a match can reach', () => {
+test('the comparison does find what start forgets, and what a match can reach', async () => {
   const plant = (from, to) => { assert(source.includes(from)); return Opened.module(source.replace(from, () => to)); };
-  const find = (planted, seed) => { try { campaign(seed, Opened.from(planted), Opened.from(planted), rounds(100)); } catch (error) { return error.message; } };
+  const find = async (planted, seed) => { try { await campaign(seed, Opened.from(planted), Opened.from(planted), rounds(100)); } catch (error) { return error.message; } };
   const forgets = plant('(global.set $icrc (local.get $crc))', '(if (local.get $crc) (then (global.set $icrc (local.get $crc))))');
-  const found = find(forgets, 1), list = JSON.parse(/--ops='(.*)'/.exec(found)[1]);
+  const found = await find(forgets, 1), list = JSON.parse(/--ops='(.*)'/.exec(found)[1]);
   assert(list.length < 4, found);
   assert.throws(() => play(list, Opened.from(forgets), Opened.from(forgets)));
   play(list, Opened.from(module), Opened.from(module));
-  assert.match(find(plant('(i32.sub (local.get $wp) (i32.const WB)))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1)))   ;; I4'), 4), /output/); // in the fast loop
-  assert.match(find(plant('(i32.sub (local.get $wp) (i32.const WB))))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1))))   ;; I4'), 2), /output/); // on the careful path
+  assert.match(await find(plant('(i32.sub (local.get $wp) (i32.const WB)))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1)))   ;; I4'), 4), /output/); // in the fast loop
+  assert.match(await find(plant('(i32.sub (local.get $wp) (i32.const WB))))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1))))   ;; I4'), 2), /output/); // on the careful path
   assert.deepEqual(shrink(calls(random(1), 40).concat([['reset']], calls(random(2), 40)), (l) => l.some(([name]) => name === 'reset')), [['reset']]);
 });

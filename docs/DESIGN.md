@@ -78,7 +78,7 @@ Instances behind `inflateSync` and the streams are reused, up to four idle ones.
 
 ## How it is tested
 
-The comparison with zlib finds much, but not what zlib and the author of the test streams both overlooked, nor what isn't a matter of output at all. So there are several ways to be wrong, each with its own judge. `node --test` runs a sample of all of them; the commands go on for as long as you let them, and replay from a seed.
+The comparison with zlib finds much, but not what zlib and the author of the test streams both overlooked, nor what isn't a matter of output at all. So there are several ways to be wrong, each with its own judge. `node --test` runs a sample of most of them; the commands go on for as long as you let them, and replay from a seed.
 
 - **Is the output right?** `tests/fuzz.js` asks Node's and Python's zlib. `tests/exhaustive.js` asks `tests/rfc.js`, a slow decoder written from the RFCs by someone who had not seen this one, about every stream of small worlds: all byte strings up to three bytes, all codes of five symbols, every length with every distance, every cut.
 - **Has everything been tried?** `tests/evolve.js` counts every path, every answer of a comparison and every near miss, and keeps the streams that do something new. The few that go everywhere are in `tests/corpus.txt`.

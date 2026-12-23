@@ -183,6 +183,8 @@ node tests/big.js                                    # streams of 9 GiB
 node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
 ```
 
+For a browser, serve the repository (`python3 -m http.server` will do) and open `/tests/browser.html`. It tries some 350,000 streams against the second decoder, and takes half a minute.
+
 The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).
 
 ## License
