@@ -1,5 +1,8 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -16,9 +19,16 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node build.js --check # the committed binary is what the source assembles to
       - run: node --test --test-timeout=120000
-      - run: node tests/fuzz.js --python --seconds=60 --seed=${{ github.run_number }}
-      - run: node tests/fuzz.js --bounds --seconds=60 --seed=${{ github.run_number }}
-      - run: node tests/evolve.js --seconds=60 --seed=${{ github.run_number }}
-      - run: node tests/states.js --bounds --seconds=60 --seed=${{ github.run_number }}
-      - run: node tests/fuzz-streams.js --seconds=60 --seed=${{ github.run_number }}000
-      - run: node tests/engines.js --seconds=60 --seed=${{ github.run_number }}
+      # Minutes cost something in a private repository, so only one version of Node does the long part.
+      - if: matrix.node == 24
+        run: node tests/fuzz.js --python --seconds=60 --seed=${{ github.run_number }}
+      - if: matrix.node == 24
+        run: node tests/fuzz.js --bounds --seconds=60 --seed=${{ github.run_number }}
+      - if: matrix.node == 24
+        run: node tests/evolve.js --seconds=60 --seed=${{ github.run_number }}
+      - if: matrix.node == 24
+        run: node tests/states.js --bounds --seconds=60 --seed=${{ github.run_number }}
+      - if: matrix.node == 24
+        run: node tests/fuzz-streams.js --seconds=60 --seed=${{ github.run_number }}000
+      - if: matrix.node == 24
+        run: node tests/engines.js --seconds=60 --seed=${{ github.run_number }}

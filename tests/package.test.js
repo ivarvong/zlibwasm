@@ -39,8 +39,8 @@ test('the declarations name exactly what there is', () => {
   assert.deepEqual(members.sort(), actual.sort());
 });
 
-const tsc = spawnSync('tsc', ['--version']).status === 0;
-test('the types in lib/ are right, where there is a TypeScript to ask', { skip: !tsc && 'no tsc' }, () => {
+const [, major, minor] = /^Version (\d+)\.(\d+)/.exec(spawnSync('tsc', ['--version'], { encoding: 'utf8' }).stdout ?? '') ?? [], tsc = Number(major) > 5 || (major === '5' && Number(minor) >= 7);
+test('the types in lib/ are right, where there is a TypeScript to ask', { skip: !tsc && 'no tsc of version 5.7 or later' }, () => {
   const { status, stdout } = spawnSync('tsc', ['-p', 'jsconfig.json'], { cwd: root, encoding: 'utf8' });
   assert.equal(status, 0, stdout);
 });
