@@ -105,6 +105,7 @@ test('what it does not know is an error with a line number', () => {
     '(module (func $a) (func $a))': /duplicate function \$a/,
     '(module (func (param $a i32) (local $a i32)))': /duplicate local \$a/,
     '(module (func (i32.const 4294967296)))': /does not fit in i32/,
+    '(module (func (i32.const -2147483649)))': /does not fit in i32/,
     '(module (func (i32.const ten)))': /expected an integer, got ten/,
     '(module (func (i32.load align=8 (i32.const 0))))': /bad alignment 8/,
     '(module (func (i32.load align=3 (i32.const 0))))': /bad alignment 3/,
@@ -128,6 +129,7 @@ test('what it does not know is an error with a line number', () => {
     '(module (func $f) (start $f $f))': /unexpected \$f/,
     '(module (func) (export "f" (table 0)))': /expected \(export/,
     '(module (func) (export "f"))': /expected \(export/,
+    '(module (func) (export "f" (constructor 0)))': /expected \(export/,
     '(module (func) (export f (func 0)))': /expected a string, got f/,
     '(module (func (export f)))': /expected a string, got f/,
     '(module (func) (export "f" (func "0")))': /unknown function a string/,
@@ -197,6 +199,7 @@ test('named constants', () => {
     '(@const A 0xffffffff*0xffffffff)': /cannot evaluate/,
   })) assert.throws(() => constants(wrong), (e) => e instanceof WatError && message.test(e.message), wrong);
   for (const wrong of ['NOPE', 'A+', 'A+NOPE', 'A**2', 'offset=NOPE']) assert.throws(() => expand(`(@const A 1)\n(module\n (${wrong}))`), /^WatError: line 3: cannot evaluate/, wrong);
+  assert.equal(constants('(@const A 0x20000001*0x10000001-0x20000001*0x10000000)').A, 0x20000001); // both products are beyond 2^53
   // What is not understood must never be skipped: the build goes through here first.
   assert.throws(() => expand('(module) ; (func)'), /^WatError: line 1: unexpected ";"/);
   assert.throws(() => expand('(@const A 1) (func (export "f"))'), /on a line of its own/);

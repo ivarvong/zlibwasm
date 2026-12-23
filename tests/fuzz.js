@@ -38,4 +38,4 @@ do {
   if (count.streams % 100 === 0) await new Promise((done) => setImmediate(done)); // or Node keeps the memory of every zlib stream
 } while (Date.now() < end);
 console.log(`seed ${seed}: ${JSON.stringify(count)}, no difference from zlib ${process.versions.zlib}`);
-if (python) { python.stdin.end(); const [code] = await once(python, 'exit'); process.exitCode = code; }
+if (python) { python.stdin.end(); const [code] = await once(python, 'exit'); process.exitCode = code ?? 1; } // null if a signal killed it

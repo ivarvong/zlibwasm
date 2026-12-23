@@ -7,6 +7,7 @@ import { parse, assemble, expand } from './tools/wat.js';
 const file = (path) => new URL(path, import.meta.url);
 const wat = expand(fs.readFileSync(file('src/inflate.wat'), 'utf8'));
 const wasm = Buffer.from(assemble(parse(wat)));
+new WebAssembly.Module(wasm); // the assembler leaves the types to the engine: throws if they are wrong
 const js = `// Made by build.js from src/inflate.wat: lib/inflate.wasm in base64.
 const base64 = '${wasm.toString('base64')}';
 export default () => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));

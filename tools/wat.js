@@ -84,13 +84,17 @@ export function constants(text) {
 }
 function evaluate(expr, consts, line) {
   if (!new RegExp(`^${SUM}$`).test(expr)) throw new WatError(`cannot evaluate ${expr}`, line);
-  let sum = 0;
+  let sum = 0n; // exact, however large the products are
   for (const [, sign, product] of expr.matchAll(/([+-]?)([\w*]+)/g)) {
-    const v = product.split('*').map((t) => /^\d/.test(t) ? Number(integer(t, 32, line)) >>> 0 : consts[t]).reduce((a, b) => a * b, 1);
+    const v = product.split('*').map((t) => {
+      if (/^\d/.test(t)) return BigInt.asUintN(32, integer(t, 32, line));
+      if (!(t in consts)) throw new WatError(`cannot evaluate ${expr}`, line);
+      return BigInt(consts[t]);
+    }).reduce((a, b) => a * b);
     sum += sign === '-' ? -v : v;
   }
-  if (!Number.isSafeInteger(sum)) throw new WatError(`cannot evaluate ${expr}`, line);
-  return sum;
+  if (!Number.isSafeInteger(Number(sum))) throw new WatError(`cannot evaluate ${expr}`, line);
+  return Number(sum);
 }
 /** Replaces named constants by their values, which leaves standard WAT. */
 export function expand(text) {
@@ -250,7 +254,7 @@ export function assemble(tree, { names = false } = {}) {
       globalDefs.push([valtype(mutable ? type[1] : type, line), mutable ? 1 : 0, ...new Body(new Space('local'), line).code([value])]);
     } else if (kind === 'export') {
       if (id) throw new WatError(`unexpected ${id}`, line);
-      const [name, desc] = rest.splice(0, 2), [code, space] = { func: [0, funcs], memory: [2, memories], global: [3, globals] }[Array.isArray(desc) && desc[0]] ?? [];
+      const [name, desc] = rest.splice(0, 2), [code, space] = Array.isArray(desc) && new Map([['func', [0, funcs]], ['memory', [2, memories]], ['global', [3, globals]]]).get(desc[0]) || [];
       if (!space) throw new WatError('expected (export "name" (func, memory or global ...))', line);
       over([...rest, ...desc.slice(2)]);
       exports.push(() => [...bytes(string(name)), code, ...uleb(space.get(desc[1], line))]);
