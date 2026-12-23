@@ -74,8 +74,9 @@ test('every instruction the table knows passes the engine\'s validation', () => 
     ${'eq ne lt gt le ge'.split(' ').map((op) => `(drop (f64.${op} (local.get $f) (local.get $f)))`).join('\n')}
     ${'i32.load i32.load8_s i32.load8_u i32.load16_s i32.load16_u i64.load i64.load8_u i64.load16_u i64.load32_u v128.load'.split(' ').map((op) => `(drop (${op} (local.get $i)))`).join('\n')}
     ${'i32.store i32.store8 i32.store16'.split(' ').map((op) => `(${op} (local.get $i) (local.get $i))`).join('\n')} (i64.store (local.get $i) (local.get $j)) (v128.store (local.get $i) (local.get $v))
-    ${'i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i32x4.extadd_pairwise_i16x8_u'.split(' ').map((op) => `(drop (${op} (local.get $v)))`).join('\n')}
-    ${'i8x16.swizzle i16x8.add i32x4.add i32x4.dot_i16x8_s'.split(' ').map((op) => `(drop (${op} (local.get $v) (local.get $v)))`).join('\n')}
+    ${'i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_u'.split(' ').map((op) => `(drop (${op} (local.get $v)))`).join('\n')}
+    ${'i8x16.swizzle v128.and v128.or v128.xor i16x8.add i32x4.add i32x4.dot_i16x8_s'.split(' ').map((op) => `(drop (${op} (local.get $v) (local.get $v)))`).join('\n')}
+    (drop (i8x16.splat (local.get $i)))
     (drop (f64.convert_i64_u (i64.extend_i32_s (i32.wrap_i64 (i64.extend_i32_u (local.get $i))))))
     (drop (memory.grow (i32.const 0))) (nop)
     (block (br_if 0 (i32.const 1)) (unreachable))

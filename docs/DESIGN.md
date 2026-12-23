@@ -60,7 +60,7 @@ An argument can be wrong, so there is a check as well. `tests/bounds.js` rewrite
 
 ## Why a step is bounded
 
-Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`). `node bench/bench.js` prints the longest step for such streams, and for streams in which every code has 15 bits, which are the slowest.
+Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`). `node bench/bench.js` prints the longest step for such streams, and for others made to be slow, such as those in which most codes need the second lookup.
 
 ## Agreement with zlib
 
