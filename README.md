@@ -124,7 +124,7 @@ console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43
 
 ## Where it runs
 
-Anywhere with WebAssembly SIMD. The package has two entries, and bundlers pick the right one by themselves:
+Anywhere with WebAssembly SIMD, on little-endian machines, which is nearly all of them (not IBM Z). The package has two entries, and bundlers pick the right one by themselves:
 
 - **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. A page with a Content-Security-Policy needs `'wasm-unsafe-eval'`. The module is compiled synchronously; Chromium before mid-2023 allows that for more than 4 KB only in a worker.
 - **Cloudflare Workers** (the `workerd` condition): the `.wasm` file is imported, because a Worker may not compile one at run time.
@@ -158,7 +158,7 @@ All of it comes from `node bench/bench.js`; the output for both versions of Node
 
 ## How it is made
 
-`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 385 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
+`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 389 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
 
 ```sh
 node build.js            # src/inflate.wat -> lib/
@@ -167,6 +167,7 @@ node --test
 node tests/fuzz.js --seconds=60 --seed=1             # against Node's zlib
 node tests/fuzz.js --seconds=60 --seed=1 --python    # and Python's
 node tests/fuzz.js --seconds=60 --seed=1 --bounds    # with every memory access checked
+node tests/engines.js --seconds=60 --seed=1          # the same results from every compiler tier of V8? with --also=bun, of JavaScriptCore?
 ```
 
 The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).

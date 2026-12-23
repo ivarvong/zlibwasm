@@ -58,6 +58,18 @@ test('two literals in one entry: dense blocks, cut anywhere', () => {
   assert(table.filter((e) => (e & (c.LITERAL | c.INVALID)) === (c.LITERAL | c.INVALID)).length > 1000);
 });
 
+test('the numbers that the checksums rest on', () => {
+  // The polynomial in the source is a multiple of the CRC's: every x^n in it, mod P, adds up to nothing. (Highest bit x^31.)
+  const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), terms = [.../ (x\^2400[x^+\d ]+) \+ 1 is a multiple/.exec(source)[1].matchAll(/\d+/g)].map(Number);
+  const mod = (n) => { let p = 1; while (n--) p = (p & 2 ** 31 ? (p << 1) ^ 0x04c11db7 : p << 1) >>> 0; return p; };
+  assert.equal([...terms, 0].reduce((sum, n) => (sum ^ mod(n)) >>> 0, 0), 0);
+  // A byte goes as far as its term is below the highest one: these are the loads of the fold.
+  const offsets = [...source.matchAll(/v128\.load offset=FOLD\+(\d+) align=1/g)].map(([, n]) => Number(n)), expected = [...terms.slice(1), 0].map((n) => c.FHIST - (terms[0] - n) / 8);
+  assert.deepEqual(offsets, [expected, expected.map((n) => n + 16), expected].flat());
+  const largest = (n) => 255 * n * (n + 1) / 2 + (n + 1) * 65520;
+  assert(largest(5552) < 2 ** 32 && largest(5553) >= 2 ** 32);
+});
+
 test('checksums of any length, where they change their method too', () => {
   const slow = (data) => { let a = 1, b = 0; for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const near = (n) => Array.from({ length: 40 }, (_, i) => n - 20 + i);

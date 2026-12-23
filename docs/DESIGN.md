@@ -10,7 +10,7 @@ The source, `src/inflate.wat`, says what each part does. This page says why it i
 
 **The memory is fixed.** Three pages, minimum and maximum. In order: results and small tables, the CRC table, decoding tables, 64 KiB of input, and 96 KiB of output, of which 32 KiB serve as deflate's window. Output is written straight ahead. When less than 1 KiB of room is left, the last 32 KiB move down to the start, so a match never has to wrap around.
 
-**No optimiser.** `tools/wat.js` turns each instruction in the source into one in the binary. That makes the source the thing to review and the thing to tune, and the build needs nothing but Node. What an optimiser does to size here can be done in the source: constant offsets in loads, one place where states drop their bits, no exports that nobody calls. What it does for speed the engine does again anyway.
+**No optimiser.** `tools/wat.js` turns each instruction in the source into one in the binary. That makes the source the thing to review and the thing to tune, and the build needs nothing but Node. `tests/disassemble.js`, which shares no code with the assembler, reads the binary and the source and finds the same instructions in both. What an optimiser does to size here can be done in the source: constant offsets in loads, one place where states drop their bits, no exports that nobody calls. What it does for speed the engine does again anyway.
 
 The WAT has one extension, named constants, because a memory layout without names is unreadable. `node build.js --wat` prints standard WAT, for comparing with another assembler:
 

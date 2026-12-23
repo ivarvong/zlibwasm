@@ -74,3 +74,15 @@ test('the numbers in the README are those of this build', () => {
   assert.equal(number(/\*\*([\d,]+) bytes\*\*/), wasm.length);
   assert(Math.abs(read('tools/wat.js').split('\n').length - number(/assembler in (\d+) lines/)) < 5);
 });
+
+test('the speeds in the README are those in bench/results.txt, and so is what it concludes from them', () => {
+  const readme = read('README.md'), results = read('bench/results.txt'), version = /^Node (\d+\.\d+\.\d+)/m.exec(readme)[1];
+  const measured = results.split(/^(?=Node v)/m).find((run) => run.startsWith(`Node v${version}`)), numbers = (line) => line.match(/[\d,]+(?= *(?:\||$|\s))/g).slice(-5).map((n) => Number(n.replaceAll(',', '')));
+  const rows = [...readme.matchAll(/^\| \*?([a-zA-Z ,]+?)(?: of 40 to[^|]*)? (\|[ \d,|]+)\|$/gm)].map(([, name, cells]) => [name, numbers(cells)]);
+  assert.equal(rows.length, 8);
+  for (const [name, speeds] of rows) assert.deepEqual(speeds, numbers(measured.split('\n').find((line) => line.startsWith(name === 'streams' ? 'small streams' : `${name}  `))), name);
+  const table = new Map(rows), times = (name) => { const [ours, ourSized, , node, nodeSized] = table.get(name); return [ours / node, ourSized / nodeSized]; };
+  const [, least, most] = /is ([\d.]+) to ([\d.]+) times as fast as Node/.exec(readme).map(Number), ratios = ['machine code', 'machine code, gzip', 'JSON lines', 'text'].flatMap(times);
+  assert.deepEqual([Math.min(...ratios).toFixed(1), Math.max(...ratios).toFixed(1)], [least, most].map((n) => n.toFixed(1)));
+  assert(Math.min(...times('streams')) >= Number(/small streams ([\d.]+) times or more/.exec(readme)[1]));
+});
