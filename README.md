@@ -1,15 +1,15 @@
 # zlibwasm
 
-Inflate for **zlib**, **gzip** and **raw deflate** in a hand-written WebAssembly module of **5,410 bytes**. No dependencies, and none to build it either.
+Inflate for **zlib**, **gzip** and **raw deflate** in a hand-written WebAssembly module of **7,280 bytes**. No dependencies, and none to build it either.
 
 It exists for what `DecompressionStream` and most wrappers around zlib don't give you:
 
 - **The exact end of a stream.** A zlib stream does not say how long it is, and in a git pack, a PDF or your own log format something else follows it. You get the number of bytes it took up, and the rest back untouched, however the input was cut.
-- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 64 KiB. That takes 0.1 to 0.2 ms, and [0.7 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
+- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 64 KiB. That takes 0.1 to 0.2 ms, and [0.5 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
 - **Fixed memory.** 192 KiB per inflater, whatever the stream. The memory cannot grow, and the streams make output only when somebody reads it.
 - **Limits that hold.** `maxOutput` stops a decompression bomb before the first byte too many; `expectedSize` holds a stream to the size its header claims.
 
-It only decompresses. If you are on Node and have whole buffers, use `node:zlib`: it is built in, and [as fast or faster](#speed).
+It only decompresses. If you are on Node and have whole buffers, `node:zlib` is built in; this library is [faster on most data](#speed), but that alone is seldom worth a dependency.
 
 ## Use
 
@@ -106,7 +106,7 @@ A bad stream throws an `InflateError`, and its `code` says what you can do about
 | `SIZE_MISMATCH` | Not the output size you expected. |
 | `TRAILING_DATA` | Input after the end, where none belongs. |
 
-`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. With `expectedSize` there is only one copy.
+`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
 
 A wrong argument, an unknown option included, is a `TypeError` or a `RangeError`, never a guess.
 
@@ -139,25 +139,26 @@ Node 24.24.0, 2.1 GHz Xeon, MiB of output per second, zlib level 6:
 
 | | `inflateSync` | size given | `Inflater` | Node | Node, size given |
 |---|--:|--:|--:|--:|--:|
-| machine code | 228 | 244 | 261 | 254 | 308 |
-| JSON lines | 468 | 538 | 677 | 519 | 719 |
-| text | 519 | 602 | 694 | 446 | 617 |
-| text, Huffman codes only | 177 | 190 | 235 | 246 | 290 |
-| noise | 1,426 | 2,149 | 4,521 | 2,307 | 3,251 |
-| zeros | 1,220 | 1,807 | 6,039 | 1,228 | 2,027 |
-| *streams of 40 to 1,040 bytes, thousands per second* | 154 | 163 | 213 | 105 | 145 |
+| machine code | 354 | 377 | 411 | 270 | 317 |
+| machine code, gzip | 352 | 375 | 407 | 252 | 298 |
+| JSON lines | 687 | 795 | 941 | 467 | 638 |
+| text | 688 | 798 | 940 | 386 | 545 |
+| text, Huffman codes only | 345 | 366 | 401 | 210 | 220 |
+| noise | 1,724 | 2,700 | 5,792 | 2,622 | 3,514 |
+| zeros | 1,139 | 1,571 | 6,424 | 1,149 | 1,542 |
+| *streams of 40 to 1,040 bytes, thousands per second* | 195 | 205 | 241 | 82 | 132 |
 
 *Size given* means `expectedSize`, which saves a copy; for Node it means one output buffer of the right size, through `chunkSize`. *`Inflater`* looks at the output and copies nothing.
 
-When the size is known, Node's native zlib is ahead: up to 1.5 times as fast on code, JSON, text and zeros, 1.5 to 2 times on noise and Huffman-only data, and about level on small streams. When it is not, Node is still ahead on machine code, noise and Huffman-only data, the two are close on JSON and zeros, and this library is ahead on text and small streams. These ratios moved by a fifth or so between two machines, so measure on yours.
+On code, JSON and text this library is 1.2 to 1.8 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
 
-The longest single step was 0.1 ms for text and 0.2 ms for machine code. For streams made to be slow, all codes 15 bits long, it was 0.5 to 0.7 ms.
+The longest single step was 0.1 ms for text and 0.2 ms for machine code. For streams made to be slow it was up to 0.5 ms.
 
-All of it comes from `node bench/bench.js`; the output for both versions of Node is in [bench/results.txt](bench/results.txt).
+All of it comes from `node bench/bench.js`; the output for both versions of Node is in [bench/results.txt](bench/results.txt). `node bench/compare.js ../other-checkout` tells whether a change made it faster, and `node bench/profile.js` writes CPU and heap profiles and a trace of every step.
 
 ## How it is made
 
-`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 383 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
+`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 385 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
 
 ```sh
 node build.js            # src/inflate.wat -> lib/

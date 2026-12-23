@@ -15,10 +15,25 @@ export function random(seed) {
 // ---- the reference -----------------------------------------------------------
 
 /**
+ * A zlib header may name a window smaller than the distances that follow. Then
+ * zlib's verdict depends on the size of the buffers it is given: it calls the
+ * stream corrupt when the bytes are no longer at hand. With a header that names
+ * 32 KiB, and is the same otherwise, it always finds them.
+ */
+export function widest(data) {
+  if (data.length < 2 || (data[0] & 0x8f) !== 8 || data[0] === 0x78 || data.readUInt16BE(0) % 31) return data;
+  const wide = Buffer.from(data), rest = data[1] & 0xe0;
+  wide[0] = 0x78;
+  wide[1] = rest + (31 - (0x7800 + rest) % 31) % 31;
+  return wide;
+}
+
+/**
  * What Node's zlib says about the one stream at the start of `data`:
  * { kind: 'done', output, consumed }, { kind: 'truncated' } or { kind: 'corrupt' }.
  */
 export function reference(data, format) {
+  if (format === 'zlib') data = widest(data);
   const inflate = { zlib: zlib.inflateSync, gzip: zlib.gunzipSync, raw: zlib.inflateRawSync }[format];
   try {
     const { buffer, engine } = inflate(data, { info: true, maxOutputLength: 2 ** 29 });

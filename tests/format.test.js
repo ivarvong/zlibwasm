@@ -187,6 +187,16 @@ test('the largest distance reaches the oldest byte there is, after a slide too',
   expect('ok', bits.code(END).done());
 });
 
+test('a zlib header that names too small a window does not matter', () => {
+  const plain = r.bytes(30000), data = zlib.deflateSync(Buffer.concat([plain, plain]), { level: 9 });
+  assert.equal(data[0], 0x78);
+  for (let window = 0; window < 7; window++) {
+    data[0] = window * 16 + 8;
+    data[1] = 31 - (data[0] * 256) % 31;
+    assert(Buffer.concat([plain, plain]).equals(inflateSync(data, 'zlib').output));
+  }
+});
+
 test('the longest match there can be, 48 bits, at every bit offset', () => {
   // 14 one-of-a-kind lengths and then two of 15 bits, in both codes
   const lit = Array(286).fill(0), dist = Array(30).fill(0), noise = r.bytes(40000);

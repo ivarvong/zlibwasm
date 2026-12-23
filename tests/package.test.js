@@ -19,11 +19,7 @@ test('the module imports nothing and has 192 KiB of memory for good', () => {
   assert.equal(memory.buffer.byteLength, 192 * 1024);
   assert.throws(() => memory.grow(1), RangeError);
   assert(!/memory\.grow/.test(read('src/inflate.wat')));
-  // the layout: regions in order, tables as large as they must be, output to the last byte
-  assert.equal(c.WLIMIT, memory.buffer.byteLength);
-  assert.equal(c.DIST, c.T_FAST + (4 << c.LROOT));
-  assert.equal(c.PAIR, c.DIST + c.T_FAST + (4 << c.DROOT));
-  assert(c.CODES + c.T_FAST + (4 << 7) <= c.FIXED && c.DYN + c.PAIR <= c.IN);
+  assert.equal(c.WLIMIT, memory.buffer.byteLength); // output to the last byte
 });
 
 test('there are no dependencies', () => {

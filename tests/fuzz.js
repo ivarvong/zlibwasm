@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { Inflater, crc32, inflateSync } from '../lib/index.js';
 import { check } from './check.js';
-import { random, randomCase } from './streams.js';
+import { random, randomCase, widest } from './streams.js';
 
 const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? otherwise;
 const seconds = Number(option('seconds', 60)), seed = Number(option('seed', 1));
@@ -33,8 +33,9 @@ do {
     claim.writeUInt8(['zlib', 'gzip', 'raw'].indexOf(c.format), 0);
     claim.writeUInt8(['done', 'truncated', 'corrupt'].indexOf(verdict.kind), 1);
     [consumed, crc32(output), c.data.length].forEach((n, i) => claim.writeUInt32LE(n, 2 + 4 * i));
-    if (!python.stdin.write(Buffer.concat([claim, c.data]))) await once(python.stdin, 'drain');
+    if (!python.stdin.write(Buffer.concat([claim, c.format === 'zlib' ? widest(c.data) : c.data]))) await once(python.stdin, 'drain');
   }
+  if (count.streams % 100 === 0) await new Promise((done) => setImmediate(done)); // or Node keeps the memory of every zlib stream
 } while (Date.now() < end);
 console.log(`seed ${seed}: ${JSON.stringify(count)}, no difference from zlib ${process.versions.zlib}`);
 if (python) { python.stdin.end(); const [code] = await once(python, 'exit'); process.exitCode = code; }

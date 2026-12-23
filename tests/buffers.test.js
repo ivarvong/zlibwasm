@@ -156,3 +156,17 @@ test('checksums, of any length, alignment and seed', () => {
   assert.equal(crc32Combine(crc32(new Uint8Array(1)), crc32Combine(crc, 0, 0), 2 ** 40), crc32Combine(crc, crc32(new Uint8Array(1)), 1));
   assert.throws(() => crc32('text'), TypeError);
 });
+
+test('the size at the end of a .gz file is only a guess', () => {
+  const plain = r.bytes(100000), good = zlib.gzipSync(plain), second = zlib.gzipSync('second');
+  const same = (output, expected) => assert(expected.equals(output) && output.buffer.byteLength === expected.length);
+  same(gunzipSync(good), plain);
+  same(gunzipSync(Buffer.concat([good, second])), Buffer.concat([plain, Buffer.from('second')])); // too small
+  same(gunzipSync(Buffer.concat([good, Buffer.alloc(9)])), plain);                                 // zero
+  for (const claim of [0, 1, 99999, 100001, 200000, 2 ** 25, 2 ** 25 + 1, 2 ** 32 - 1]) {
+    const behind = Buffer.alloc(4);
+    behind.writeUInt32LE(claim);
+    if (claim) assert.throws(() => gunzipSync(Buffer.concat([good, behind]), { maxOutput: Infinity }), failsWith('TRAILING_DATA'));
+    same(inflateSync(Buffer.concat([good, behind]), 'gzip').output, plain);
+  }
+});

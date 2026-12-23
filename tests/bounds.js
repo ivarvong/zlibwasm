@@ -12,39 +12,46 @@ import { Inflater } from '../lib/index.js';
 const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8');
 const c = constants(source);
 
-const table = (at, root) => ({ counts: [at, 32], syms: [at + c.T_SYMS, 576], mask: [at + c.T_MASK, 12], fast: [at + c.T_FAST, 4 << root] });
-const tables = [table(c.CODES, 7), table(c.FIXED, c.LROOT), table(c.FIXED + c.DIST, c.DROOT), table(c.DYN, c.LROOT), table(c.DYN + c.DIST, c.DROOT)];
-const all = (part) => tables.map((t) => t[part]);
-const RES = [c.RES, 40], OFFS = [c.OFFS, 32], ORDER = [c.ORDER, 19], CSYM = [c.CSYM, 76], LSYM = [c.LSYM, 1152], DSYM = [c.DSYM, 128];
-const LENS = [c.LENS, 328], CLENS = [c.CLENS, 32], STEP = [c.STEP, 16], CRC = [c.CRC, 8192], PERM = [c.PERM, 256], WB = [c.WB, c.WLIMIT - c.WB];
-const IN = [c.IN, c.IN_SIZE];
+const RES = [c.RES, 40], COUNT = [c.COUNT, 32], OFFS = [c.OFFS, 32], ORDER = [c.ORDER, 19], CSYM = [c.CSYM, 76], LSYM = [c.LSYM, 1152], DSYM = [c.DSYM, 256];
+const CLENS = [c.CLENS, 32], STEP = [c.STEP, 16], CRC = [c.CRC, 8192], PERM = [c.PERM, 256], SORTED = [c.SORTED, 576], FOLD = [c.FOLD, c.FHIST + c.FCHUNK];
+const CODES = [c.CODES, 4 << 7], LTAB = [c.LTAB, 4 * 2342], DTAB = [c.DTAB, 8 * 402], FLTAB = [c.FLTAB, 4 << 9], FDTAB = [c.FDTAB, 8 << 8], TABLES = [CODES, LTAB, DTAB, FLTAB, FDTAB];
+const LENS = [c.LENS, 316 + 15]; // the last run may store 15 bytes too many
+const IN = [c.IN, c.IN_SIZE], WB = [c.WB, c.WLIMIT - c.WB];
 
 /** Per function, or function and instruction: the regions it may read, and those it may write. */
 const POLICY = {
   begin: [[IN], [IN]],
   cursor: [[], [RES]],
   report: [[], [RES]],
-  crc32: [[CRC, IN, WB], []],
+  crc32: [[FOLD, IN, WB], [FOLD]],
+  crctab: [[CRC, FOLD, IN, WB], []],
   crcbyte: [[CRC], []],
   adler32: [[IN, WB], []],
-  build: [[LENS, CLENS, OFFS, CSYM, LSYM, DSYM, ...all('counts'), ...all('syms'), ...all('fast')], [OFFS, ...all('counts'), ...all('syms'), ...all('mask'), ...all('fast')]],
-  slow: [[LSYM, DSYM, ...all('counts'), ...all('syms'), ...all('mask')], []],
-  decode: [[...all('mask'), ...all('fast')], []],
-  entries: [[], [LSYM, DSYM]],
+  build: [[LENS, CLENS, COUNT, OFFS, SORTED, ...TABLES], [COUNT, OFFS, SORTED, ...TABLES]],
+  put: [[CSYM, LSYM, DSYM], TABLES],
+  pair: [[LENS, COUNT, LTAB], [COUNT, LTAB]],
+  decode: [[LTAB, DTAB], []],
   init: [[CRC], [CRC, CSYM, LSYM, DSYM, PERM, STEP, LENS]],
-  // $step does several things, so here the instruction says which one it is at
-  'step i64.load': [[IN], []],      // refill
+  // the functions below do several things, so here the instruction says which one it is at
+  'lengths i64.load': [[IN], []],   // refill
+  'lengths i32.load': [[CODES], []],
+  'lengths i32.load8_u': [[[c.LENS - 1, 316]], []], // the length before; for the first one nothing looks at it
+  'lengths v128.store': [[], [LENS]],
+  'fast i64.load': [[IN, DTAB], []],
+  'fast i64.load32_u': [[LTAB], []],
+  'fast i32.load8_u': [[STEP], []],
+  'fast i32.store16': [[], [WB]],
+  'fast v128.load': [[WB, PERM], []], // a match comes from the output, not the input
+  'fast v128.store': [[], [WB]],
+  'step i64.load': [[IN], []],
   'step i64.load8_u': [[IN], []],
-  'step i32.load': [[...all('mask'), ...all('fast')], []],
-  'step i32.load8_u': [[WB, ORDER, LENS, STEP], []],
-  'step v128.load': [[WB, PERM], []], // a match comes from the output, not the input
-  'step v128.store': [[], [WB]],
-  'step i32.store8': [[], [WB, LENS, CLENS]],
-  'step memory.copy': [[IN, WB], [WB]],
-  'step memory.fill': [[], [LENS, CLENS]],
+  'step i32.load8_u': [[WB, ORDER, LENS], []],
+  'step i32.store8': [[], [WB, CLENS]],
+  'step memory.copy': [[IN, WB, FLTAB, FDTAB], [WB, LTAB, DTAB]],
+  'step memory.fill': [[], [CLENS]],
 };
 
-const SIZE = { 'i32.load': 4, 'i32.load8_u': 1, 'i32.load16_u': 2, 'i64.load': 8, 'i64.load8_u': 1, 'v128.load': 16, 'i32.store': 4, 'i32.store8': 1, 'i32.store16': 2, 'i64.store': 8, 'v128.store': 16 };
+const SIZE = { 'i32.load': 4, 'i32.load8_u': 1, 'i32.load16_u': 2, 'i64.load': 8, 'i64.load8_u': 1, 'i64.load32_u': 4, 'v128.load': 16, 'i32.store': 4, 'i32.store8': 1, 'i32.store16': 2, 'i64.store': 8, 'v128.store': 16 };
 const isList = Array.isArray, list = (...items) => Object.assign(items, { line: 0 });
 
 /**
