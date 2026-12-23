@@ -36,7 +36,7 @@ export const EQUIVALENT = {
     [/^step$/, /^-1$/, /^(0x1b|0x13|3) in .*global\.set \$gflag/, 'FTEXT, bit 0, asks for nothing'],
     [/^step$/, /^\+1$/, /^0 in .*global\.set \$gflag/, 'FTEXT again'],
     [/^step$/, /^removed$/, /^\(br \$run\) in \(br \$run\)\)$/, 'the state that comes next is the one below'],
-    [/^step$/, /^removed$/, /\(local\.set \$need \(i32\.const 0\)\)\)\)/, 'then 3 bits are asked for, and the shortest end code of the fixed code has 7'],
+    [/^step$/, /^removed$/, /\(local\.set \$need \(i32\.const 0\)\)/, 'then 3 bits are asked for, and the shortest end code of the fixed code has 7'],
     // ---- code that does nothing, but keeps an argument simple
     [/./, /./, /^\(i64\.and \(local\.get \$w\) \(i64\.sub|\(call \$low \(local\.get \$bb\)|^(1|i64\.shl|\(i64\.shl) .*\(local\.get \$w\) \(i64\.sub/, 'what $low clears are the next bits of the stream already, which the next load brings again'],
     [/^build$/, /^([+-]1|always)$/, /^(0 |\(local\.get \$left\)).*0x10301/, 'in a complete code every entry is written over'],
@@ -79,7 +79,7 @@ export const EQUIVALENT = {
     [/^step$/, /^-1$/, /^(48|32) in .*(\$bc\) \(i32\.const (48|32)|\$drop|ST_SLEN)/, '$bc is a multiple of 8 there, and only whole bytes are handed back'],
     [/^step$/, /^-1$/, /^62 in/, 'the careful path does one symbol more'],
     [/^step$/, /^(-1|left-only|swapped)$/, /^(0|\(i32\.shl \(i32\.ne) .*\$left\) \(i32\.const 0\)\) \(i32\.const 3/, 'one bit takes a byte as eight do; and after this field more has to follow'],
-    [/^step$/, /^\+1$/, /^0 in \(local\.set \$need \(i32\.const 0\)\)\)\)/, 'one bit more is asked for than nothing'],
+    [/^step$/, /^\+1$/, /^0 in \(local\.set \$need \(i32\.const 0\)\)/, 'one bit more is asked for than nothing'],
     [/^lengths$/, /^-1$/, /^16 in .*\$more/, 'the stores overlap by a byte'],
     [/^crctab$/, /^\+1$/, /^8 in \(br_if \$end/, 'the last eight bytes go one by one'],
     [/^crc32$/, /^[+-]1$/, /^FHIST\+32/, 'lengths are multiples of 16 here, and there is room for a rest that is 16 bytes longer'],
