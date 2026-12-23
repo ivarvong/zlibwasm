@@ -46,6 +46,7 @@ test('a wrong argument is refused, not guessed at', () => {
     assert.throws(() => gunzipSync(compressed.gzip, { maxOutput: bad }), RangeError);
   }
   assert.throws(() => inflateSync(compressed.zlib, 'zlib', { offset: compressed.zlib.length + 1 }), RangeError);
+  assert.throws(() => inflateSync(compressed.zlib, 'zlib', { maxOutput: Infinity, expectedSize: Infinity }), RangeError);
   for (const options of [null, 5, 'x', { maxOuput: 5 }, Object.create({ maxOuput: 5 }), [], new Map([['maxOutput', 5]])]) {
     assert.throws(() => inflateSync(compressed.zlib, 'zlib', options), TypeError);
     assert.throws(() => gunzipSync(compressed.gzip, options), TypeError);

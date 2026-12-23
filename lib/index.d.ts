@@ -132,7 +132,10 @@ export interface StartOptions {
 export class Inflater {
   constructor();
 
-  /** Begin a stream at the first unread byte of input. An earlier stream may be left unfinished. */
+  /**
+   * Begin a stream at the first unread byte of input. An earlier stream may be
+   * left unfinished. If this throws, there is no stream and no `output`.
+   */
   start(format: Format, options?: StartOptions): void;
 
   /** Copy input in, up to 64 KiB of it unread at a time. Returns how many bytes of `chunk` were taken. */
@@ -171,7 +174,7 @@ export class Inflater {
   readonly unread: Uint8Array<ArrayBuffer>;
   /** Drop the first `n` unread bytes, such as a header in front of a stream. */
   skip(n: number): void;
-  /** Drop all unread input and the current stream. */
+  /** Drop all unread input and the current stream, with its output and counters. */
   reset(): void;
 }
 

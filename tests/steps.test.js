@@ -105,14 +105,30 @@ test('a step takes at most 64 KiB in and makes at most 64 KiB, whatever the budg
 test('counts beyond 4 GiB are put together from both halves', () => {
   // the module's side of it is in module.test.js
   const memory = { buffer: new ArrayBuffer(65536) }, result = new Uint32Array(memory.buffer, 64, 10);
-  const inflater = new Inflater({ memory, result: { value: 64 }, begin() {}, start() {}, step: () => 0 });
-  result.set([5, 3, 7, 2], 4);
+  const inflater = new Inflater({ memory, result: { value: 64 }, begin() {}, start() { result.set([5, 3, 7, 2], 4); }, step: () => 0 });
+  inflater.start('raw');
   assert.equal(inflater.consumed, 3 * 2 ** 32 + 5);
   assert.equal(inflater.produced, 2 * 2 ** 32 + 7);
   inflater.start('raw', { expectedSize: 2 * 2 ** 32 + 7 });
   assert.equal(inflater.step(), 'done');
   inflater.start('raw', { expectedSize: 7 });
   assert.throws(() => inflater.step(), failsWith('SIZE_MISMATCH'));
+});
+
+test('after a refused start, and after reset, nothing of the last stream is left', () => {
+  const inflater = new Inflater(), nothing = () => assert.deepEqual([inflater.output.length, inflater.outputStart, inflater.outputEnd, inflater.consumed, inflater.produced, inflater.inputCrc], [0, 0, 0, 0, 0, 0]);
+  const past = () => { inflater.reset(); inflater.push(zlib.deflateSync('somebody else')); inflater.start('zlib', { inputCrc: true }); assert.equal(inflater.step(), 'done'); };
+  nothing();
+  past();
+  // a size that the data claims, so not a mistake of the caller
+  assert.throws(() => inflater.start('zlib', { maxOutput: 100, expectedSize: 101 }), failsWith('OUTPUT_LIMIT'));
+  nothing();
+  past();
+  assert.throws(() => inflater.start('zip'), TypeError);
+  nothing();
+  past();
+  inflater.reset();
+  nothing();
 });
 
 test('an error stays until the next start', () => {

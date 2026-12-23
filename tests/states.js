@@ -142,7 +142,6 @@ export function play(list, used, twin) {
 
   const compare = (what, left = unread) => {
     const a = used.seen(), b = twin.seen();
-    if (!now?.started) return a; // KNOWN: a refused start, and reset, leave the last stream's output and numbers in view
     assert.deepEqual(a.numbers, b.numbers, `${what}: consumed, produced, inputCrc and length of output`);
     assert(left.equals(a.unread) && left.equals(b.unread), `${what}: unread input differs`);
     assert.equal(Buffer.compare(a.output, b.output), 0, `${what}: the output differs`);
