@@ -50,8 +50,8 @@ export const PLANTED = [
   // the two sides
   ['an error of the decoder goes nowhere', 'catch (error) { fail(error); }\n      },', 'catch { /* */ }\n      },'],
   ['output is made before anybody asks', '{ highWaterMark: 0 }', '{ highWaterMark: 1 }'],
-  ['`cancel` is ignored', "cancel: (reason) => fail(reason ?? new DOMException('The readable side was cancelled', 'AbortError')),", ''],
-  ['`cancel` ends the stream well', "cancel: (reason) => fail(reason ?? new DOMException('The readable side was cancelled', 'AbortError')),", 'cancel: succeed,'],
+  ['`cancel` is ignored', "cancel: (reason = new DOMException('The readable side was cancelled', 'AbortError')) => fail(reason),", ''],
+  ['`cancel` ends the stream well', "cancel: (reason = new DOMException('The readable side was cancelled', 'AbortError')) => fail(reason),", 'cancel: succeed,'],
   ['`abort` waits for the write in progress', "controller.signal?.addEventListener('abort', () => queueMicrotask(() => aborted(controller.signal.reason)));", ''],
   ['`abort` is ignored when no write is in progress', "controller.signal?.addEventListener('abort', () => queueMicrotask(() => aborted(controller.signal.reason)));", "controller.signal?.addEventListener('abort', () => queueMicrotask(() => { if (inflater?.consumed) aborted(controller.signal.reason); }));"],
   ['a chunk of the wrong kind fails only its write', 'catch (error) { fail(error); throw error; }', 'catch (error) { throw error; }'],

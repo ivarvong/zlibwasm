@@ -215,7 +215,7 @@ test('cancel, abort and chunks of the wrong type settle everything', async () =>
     await assert.rejects(soon(all.result), reason);
     await soon(Promise.allSettled([...pending, all.reader.closed, all.writer.closed]));
   }
-  for (const reason of [undefined, 0, '', false]) { // a reason may be anything, and only if there is none do we give one
+  for (const reason of [undefined, null, 0, '', false]) { // a reason may be anything, and only if there is none do we give one
     const cancelled = quiet(inflateStream('zlib')), aborted = quiet(inflateStream('zlib'));
     await cancelled.reader.cancel(reason);
     await aborted.writer.abort(reason);
