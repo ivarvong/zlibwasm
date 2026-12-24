@@ -172,7 +172,7 @@ function mutants(target) {
     if (text.slice(at, end) === to || found.has(`${at} ${end} ${to}`)) continue;
     const line = starts.findLastIndex((start) => start <= at) + 1, name = `${target}:${line}:${at - starts[line - 1] + 1}:${change.replaceAll(/\s+/g, '-')}`, before = names.get(name) ?? 0;
     names.set(name, before + 1); // a condition and its first part start at the same place
-    found.set(`${at} ${end} ${to}`, { id: before ? `${name}~${before + 1}` : name, target, line, where, decides: Boolean(decides), from: one(text.slice(at, end)).slice(0, 160), to: one(to).slice(0, 160), source: one(text.slice(starts[line - 1], starts[line])), before: one(text.slice(starts[line - 2] ?? 0, starts[line - 1])), text: () => text.slice(0, at) + to + text.slice(end) });
+    found.set(`${at} ${end} ${to}`, { id: before ? `${name}~${before + 1}` : name, target, line, where, decides: Boolean(decides), from: one(text.slice(at, end)).slice(0, 160), to: one(to).slice(0, 160), source: one(text.slice(starts[line - 1], starts[line])), nth: text.slice(starts[line - 1], at).split(text.slice(at, end)).length, before: one(text.slice(starts[Math.max(0, line - 4)], starts[line - 1])), text: () => text.slice(0, at) + to + text.slice(end) });
   }
   return [...found.values()];
 }
@@ -222,7 +222,7 @@ async function killer() {
 }
 
 /** Why nobody can notice this mutant, if that is known. */
-const excuse = ({ target, where, id, from, source, before }) => EQUIVALENT[target]?.find(([places, change, text]) => places.test(where) && change.test(id.split(':')[3].replace(/~\d+$/, '')) && text.test(`${from} in ${source}${text.source.includes(' after ') ? ` after ${before}` : ''}`))?.[3];
+const excuse = ({ target, where, id, from, source, before, nth }) => EQUIVALENT[target]?.find(([places, change, text]) => places.test(where) && change.test(id.split(':')[3].replace(/~\d+$/, '')) && text.test(`${from} in ${source}${text.source.includes(' after ') ? ` after ${before}` : ''}${text.source.includes(' #') ? ` #${nth}` : ''}`))?.[3];
 
 class Slot {
   constructor() {

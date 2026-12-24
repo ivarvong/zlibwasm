@@ -90,7 +90,7 @@ function instrument() {
   const expression = (node, decided = false) => {
     if (decided && joins(node)) return joined(node);
     if (!isList(node)) return node;
-    const [op, ...args] = node, out = args.map((x, i) => (op === 'select' && i === 2 && joins(x) ? joined(x) : expression(x)));
+    const [op, ...args] = node, several = op === 'select' && joins(args[2]), out = args.map((x, i) => (several && i === 2 ? joined(x) : expression(x)));
     if (/^(block|loop|if|br.*|return)$/.test(op)) throw new Error(`line ${node.line}: ${op} inside an expression`);
     if (!FREE.test(op)) probes[here].ops++;
     if (op === 'select') return like(node, op, out[0], out[1], COMPARES.test(args[2][0]) ? out[2] : answers(node, out[2], args[2]));

@@ -12,14 +12,6 @@ import { random } from './streams.js';
 
 const corpus = read(fs.readFileSync(new URL('corpus.txt', import.meta.url), 'utf8'));
 
-/** Paths that no input can take, and why. */
-const DEAD = [
-  // step has made sure that the end code has a length, so there is a longest code
-  /^\$build:\d+ yes \(i32\.eqz \(local\.get \$max\)\)/,
-  // symbols 30 and 31 exist only in the fixed code, whose distances all have 5 bits: none is in a second level
-  /^\$fast:\d+ taken \(br_if \$nodist \(i64\.ne \(i64\.and \(local\.get \$e\) \(i64\.const 16384\)\)/,
-];
-
 test('the corpus takes every path', () => {
   const subject = probed(), { exports, hits } = subject, taken = new Set();
   const note = () => hits.forEach((n, i) => { if (n) taken.add(i); });
@@ -29,9 +21,7 @@ test('the corpus takes every path', () => {
   assert.deepEqual([exports.commit(65537), exports.skip(1), exports.start(3, 0, 0, 0), exports.skip(0)], [-60, -60, -60, 0]);
   note();
   for (const input of corpus) { behaviour(subject, input, () => {}); note(); }
-  const dead = ({ name }) => DEAD.some((what) => what.test(name)), paths = probes.map(({ name, near }, i) => ({ name, near, taken: taken.has(i) })).filter(({ near }) => !near);
-  assert.deepEqual(paths.filter((path) => !path.taken && !dead(path)), []);
-  assert.deepEqual(paths.filter((path) => path.taken && dead(path)), [], 'not dead after all');
+  assert.deepEqual(probes.filter(({ near }, i) => !near && !taken.has(i)).map(({ name }) => name), []);
   // and where an i32.and or i32.or joins several conditions, each of them decides for yes and for no while the others would have it otherwise
   const joined = probes.flatMap(({ says, answer, fn, at, code }, i) => (says && !says.some(Boolean) ? [{ says, answer, i, what: `${fn}:${at} ${code}` }] : []));
   assert(joined.length > 5);

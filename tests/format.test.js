@@ -2,8 +2,10 @@
 // one stream each. zlib has the last word on all of them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { Inflater, inflateSync } from '../lib/index.js';
+import { assemble, constants, expand, parse } from '../tools/wat.js';
 import { check, run } from './check.js';
 import { Bits, ORDER, canonical, compress, dynamicHeader, random, randomPlain, wrap } from './streams.js';
 
@@ -242,25 +244,30 @@ test('the longest match there can be, 48 bits, at every bit offset', () => {
   expect('ok', bits.code(literal[256]).done());
 });
 
-test('the most one round of the fast loop can write: 16 literals and a match of 258', () => {
-  const lit = Array(286).fill(0);
-  lit[65] = 1;
-  lit[256] = lit[285] = 2;
+test('the most one round of the fast loop can write: three matches of 32 bytes and one of 258', () => {
+  const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), c = constants(source), group = 3 * 32 + 258;
+  const lit = Array(286).fill(0), dist = Array(10).fill(0);
+  lit[256] = 1;
+  lit[272] = lit[285] = 2;
+  dist[8] = dist[9] = 1;
   const rounds = (bits, times) => {
-    const [literal, distance] = dynamicHeader(bits, 1, lit, [1]);
+    const [literal, distance] = dynamicHeader(bits, 1, lit, dist), back = () => bits.code(distance[8 + r(2)]).put(r(8), 3);
     for (let k = 0; k < times; k++) {
-      for (let i = 0; i < 16; i++) bits.code(literal[65]);
-      bits.code(literal[285]).code(distance[0]);
+      for (let i = 0; i < 3; i++) { bits.code(literal[272]).put(1, 2); back(); }
+      bits.code(literal[285]);
+      back();
     }
-    return bits.code(literal[256]).align().raw(Buffer.alloc(20)).done();
+    return bits.code(literal[256]).align().raw(Buffer.alloc(600)).done(); // with that much input the matches get entries of their own at once
   };
-  // up to the end of memory, wherever the loop finds itself at the time
-  for (let pad = 0; pad < 300; pad += 3) {
-    const bits = stored(stored(new Bits(), 0, Buffer.alloc(60000, 1)), 0, Buffer.alloc(98304 - 60000 - 1024 + pad, 2));
-    check(r, inflater, { data: rounds(bits, 9), format: 'raw' });
-  }
+  // up to the end of memory, from each place where the loop can find itself before it
+  const near = c.WHIST + c.OUTCAP - c.FASTOUT - 5 * group, plain = r.bytes(near + group);
+  const streams = Array.from({ length: group }, (_, pad) => rounds(stored(stored(new Bits(), 0, plain.subarray(0, 60000)), 0, plain.subarray(60000, near + pad)), 9));
+  streams.forEach((data, pad) => { if (pad % 9) assert.equal(run(inflater, data, 'raw').kind, 'done'); else check(r, inflater, { data, format: 'raw' }); });
+  // one of them needs all the room that is left for it
+  const tight = new Inflater(new WebAssembly.Instance(new WebAssembly.Module(assemble(parse(expand(source.replace(/(@const FASTOUT +)388/, '$1383')))))).exports);
+  assert.throws(() => { for (const data of streams) run(tight, data, 'raw'); }, WebAssembly.RuntimeError);
   // and up to the budget, which `run` watches
-  const data = rounds(new Bits(), 150);
+  const data = rounds(stored(new Bits(), 0, plain.subarray(0, 32)), 150);
   for (let budget = 258; budget < 900; budget++) assert.equal(run(inflater, data, 'raw', { budget: () => budget }).kind, 'done');
 });
 

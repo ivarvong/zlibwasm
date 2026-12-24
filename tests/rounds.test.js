@@ -97,8 +97,13 @@ test('small blocks cost little: small tables, zeros skipped, and the fixed code 
   const [literal] = dynamicHeader(bits, 1, lit, [1]);
   for (let i = 0; i < 20; i++) bits.code(literal[65 + r(2)]);
   const one = work(bits.code(literal[256]).put(0, 400).done(), 'raw');
-  atMost(one.of('build', 'join'), 650); // 316 of them for sorting the symbols
+  atMost(one.of('build', 'join'), 400); // most of the 316 lengths are zeros, which go eight at a time, both times
+  atMost(one.of('step'), 35); // $lengths fills up by itself
   atMost(one.of(), 1250);
+  // $join waits for 2 KiB of output unless there is enough input behind the first 128 bytes, and room for the output
+  const joins = (behind, options) => { const bits = new Bits(), [literal] = dynamicHeader(bits, 1, lit, [1]); for (let i = 0; i < 1000; i++) bits.code(literal[65 + r(2)]); return work(bits.code(literal[256]).put(0, 8 * behind).done(), 'raw', options).of('join'); };
+  assert.deepEqual([joins(8) > 0, joins(600) > 0, joins(600, { maxOutput: 2100 }) > 0, joins(600, { maxOutput: 2000 }) > 0], [false, true, true, false]);
+  assert(joins(3000) > 1.5 * joins(600)); // and with 2 KiB of input the table is twice as large
   const fixed = new Bits();
   for (let i = 0; i < 1000; i++) fixed.put(i === 999 ? 1 : 0, 1).put(1, 2).code([0x30 + 65, 8]).code([0, 7]);
   const many = work(fixed.done(), 'raw');
