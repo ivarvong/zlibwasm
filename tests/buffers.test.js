@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
-import { InflateError, adler32, crc32, crc32Combine, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
+import { InflateError, Inflater, adler32, crc32, crc32Combine, gunzipStream, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
 import { random } from './streams.js';
 
 const r = random(4);
@@ -237,4 +237,32 @@ test('the size at the end of a .gz file is only a guess', () => {
     if (claim) assert.throws(() => gunzipSync(Buffer.concat([good, behind]), { maxOutput: Infinity }), failsWith('TRAILING_DATA'));
     same(inflateSync(Buffer.concat([good, behind]), 'gzip').output, plain);
   }
+});
+
+test('a view that no longer fits its buffer is an error, not empty input', async () => {
+  const [one, two, three] = ['one ', 'two ', 'three'].map((text) => new Uint8Array(zlib.gzipSync(text)));
+  const buffer = new ArrayBuffer(two.length, { maxByteLength: two.length });
+  new Uint8Array(buffer).set(two);
+  const views = [new Uint8Array(buffer, 0, two.length), Buffer.from(buffer, 0, two.length), new Uint8Array(buffer, 12), new DataView(buffer, 0, two.length)];
+  buffer.resize(10); // and it is not detached
+  for (const view of views) for (const use of [crc32, adler32, gunzipSync, (data) => inflateSync(data, 'gzip'), (data) => new Inflater().push(data)]) assert.throws(() => use(view), TypeError);
+  assert.throws(() => crc32(views[0]), /does not fit its ArrayBuffer/);
+  for (const empty of [new Uint8Array(0), new Uint8Array(buffer, 10), new Uint8Array(new SharedArrayBuffer(0)), new Float64Array(0), new DataView(buffer, 0, 0)]) assert.equal(crc32(empty), 0);
+
+  // between two members its loss would not be noticed
+  const { readable, writable } = gunzipStream(), writer = writable.getWriter();
+  const read = new Response(readable).text();
+  const write = (async () => { for (const chunk of [one, views[0], three]) await writer.write(chunk); await writer.close(); })();
+  await Promise.all([assert.rejects(read, TypeError), assert.rejects(write, TypeError)]);
+});
+
+test('a shared buffer that grows while a chunk is copied does not reach the window', () => {
+  const inflater = new Inflater(), { memory } = inflater, most = 65536 + 98304; // the input region and all that is behind it
+  const shared = new SharedArrayBuffer(65536, { maxByteLength: most }), chunk = new Uint8Array(shared); // as long as the buffer is
+  inflater.start('raw');
+  const before = memory.slice(0x18000);
+  // stands in for another thread that is just in time
+  inflater.memory = /** @type {any} */ ({ set(/** @type {Uint8Array} */ data, /** @type {number} */ at) { shared.grow(most); new Uint8Array(shared).fill(1); memory.set(data, at); } });
+  assert.equal(inflater.push(chunk), 65536);
+  same(memory.slice(0x18000), before);
 });
