@@ -41,13 +41,32 @@ function work(data, format, options) {
 const { Z_HUFFMAN_ONLY: strategy } = zlib.constants;
 const atMost = (n, most) => assert(n <= most, `${n} rounds, expected at most ${most}`);
 
-test('literals: up to three entries a round, of two literals each if the codes are short', () => {
+test('literals: four entries a round, of two literals each if the codes are short', () => {
   const plain = (n, kinds) => Buffer.from(Array.from({ length: n }, () => Math.min(r(kinds), r(kinds))));
   const short = work(zlib.deflateSync(plain(1e6, 12), { strategy }), 'zlib'), long = work(zlib.deflateSync(plain(1e6, 190), { strategy }), 'zlib');
-  atMost(short.of('fast'), 1e6 / 5);
-  atMost(long.of('fast'), 1e6 / 2.9);
-  for (const w of [short, long]) { atMost(w.of('step'), 1e6 / 100); atMost(w.of('build', 'lengths', 'put'), 1e6 / 8); atMost(w.steps, 17); }
-  atMost(long.of('pair'), 1e6 / 40); // it has looked whether pairs are worth it, and made none
+  atMost(short.of('fast'), 1e6 / 7);
+  atMost(long.of('fast'), 1e6 / 3.9);
+  for (const w of [short, long]) { atMost(w.of('step'), 1e6 / 100); atMost(w.of('build', 'lengths', 'put'), 1e6 / 8); atMost(w.of('join'), 1e6 / 12); atMost(w.steps, 19); }
+});
+
+test('the four entries that a round of $fast takes are the same code', () => {
+  const text = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), fast = text.slice(text.indexOf('(func $fast'), text.indexOf('(br $round))'));
+  const copies = fast.match(/ \(local\.set \$n \(i32\.and \(local\.get \$e\) \(i32\.const 63\)\)\)\n[^;]*;; I4\n[^;]*\$wp\) \(local\.get \$len\)\)\)\n/g);
+  assert.equal(copies?.length, 4);
+  assert.equal(new Set(copies).size, 1);
+});
+
+test('matches of up to 32 bytes: most take one entry, four a round, and longer ones a round each', () => {
+  // words of 4 to 9 bytes, the same ones again and again, so nearly all there is are matches of about that length
+  const words = Array.from({ length: 200 }, () => r.bytes(4 + r(6))), text = Buffer.concat(Array.from({ length: 150000 }, () => words[Math.min(r(200), r(200))])), size = text.length;
+  const data = zlib.deflateRawSync(text), w = work(data, 'raw'), symbols = 150000;
+  assert.equal(w.size, size);
+  atMost(w.of('fast $round'), symbols / 2.8); // 4 a round, but one that needs a second lookup ends its round
+  atMost(w.of('fast $chunk'), symbols / 7);
+  atMost(w.of('join'), size / 40);
+  const phrases = Array.from({ length: 40 }, () => r.bytes(40 + r(100))), long = work(zlib.deflateRawSync(Buffer.concat(Array.from({ length: 20000 }, () => r.pick(phrases)))), 'raw');
+  atMost(long.of('fast $round'), 20000 * 1.4);
+  atMost(long.of('fast $chunk'), 20000 * 3.6);
 });
 
 test('matches: 32 bytes a round, or 9 to 16 if the distance is shorter than 16', () => {
@@ -56,7 +75,7 @@ test('matches: 32 bytes a round, or 9 to 16 if the distance is shorter than 16',
     atMost(w.of('fast $chunk'), 1.15 * 1e6 / most); // 258 is not a multiple of these
     atMost(w.of('fast $round'), 1.05 * 1e6 / 258);
     atMost(w.of('step'), 1e6 / 40);
-    atMost(w.steps, 17);
+    atMost(w.steps, 19);
   }
 });
 
@@ -67,7 +86,7 @@ test('checksums: 32 bytes a round, and none that nobody asked for', () => {
     atMost(w.of('crc32', 'crctab'), format === 'gzip' ? 1.5 * 1e6 / 32 : 0);
     atMost(w.of('adler32'), format === 'zlib' ? 1.2 * 1e6 / 32 : 0);
     atMost(c.of('crc32', 'crctab') - w.of('crc32', 'crctab'), 1.5 * 1e6 / 32);
-    for (const { of, steps } of [w, c]) { atMost(of('crctab'), 2000); atMost(of('step'), 500); atMost(steps, 17); } // stored blocks go in one copy each
+    for (const { of, steps } of [w, c]) { atMost(of('crctab'), 2000); atMost(of('step'), 500); atMost(steps, 19); } // stored blocks go in one copy each
   }
   atMost(work(zlib.deflateRawSync(plain), 'raw').of('crc32', 'crctab', 'adler32'), 0);
 });
@@ -78,12 +97,12 @@ test('small blocks cost little: small tables, zeros skipped, and the fixed code 
   const [literal] = dynamicHeader(bits, 1, lit, [1]);
   for (let i = 0; i < 20; i++) bits.code(literal[65 + r(2)]);
   const one = work(bits.code(literal[256]).put(0, 400).done(), 'raw');
-  atMost(one.of('build', 'pair'), 650); // 316 of them for sorting the symbols
+  atMost(one.of('build', 'join'), 650); // 316 of them for sorting the symbols
   atMost(one.of(), 1250);
   const fixed = new Bits();
   for (let i = 0; i < 1000; i++) fixed.put(i === 999 ? 1 : 0, 1).put(1, 2).code([0x30 + 65, 8]).code([0, 7]);
   const many = work(fixed.done(), 'raw');
   atMost(many.of('step copy'), 2);
   atMost(many.of(), 5000);
-  atMost(many.steps, 17);
+  atMost(many.steps, 19);
 });

@@ -176,13 +176,14 @@ plain(0xa7, 'i32.wrap_i64');
 plain(0xac, 'i64.extend_i32_s i64.extend_i32_u');
 plain(0xba, 'f64.convert_i64_u');
 plain(7, 'i64.trunc_sat_f64_u', [0xfc]);
-plain(14, 'i8x16.swizzle i8x16.splat', [0xfd]);
-plain(78, 'v128.and - v128.or v128.xor', [0xfd]);
+plain(14, 'i8x16.swizzle i8x16.splat - i32x4.splat', [0xfd]);
+plain(58, 'i32x4.lt_u - - - i32x4.le_u - i32x4.ge_u', [0xfd]);
+plain(78, 'v128.and - v128.or v128.xor v128.bitselect', [0xfd]);
 plain(124, 'i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u', [0xfd]);
 plain(127, 'i32x4.extadd_pairwise_i16x8_u', [0xfd]);
 plain(137, 'i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u', [0xfd]);
 plain(142, 'i16x8.add', [0xfd]);
-plain(174, 'i32x4.add', [0xfd]);
+plain(171, 'i32x4.shl - - i32x4.add', [0xfd]);
 plain(186, 'i32x4.dot_i16x8_s', [0xfd]);
 
 // ---- module --------------------------------------------------------------

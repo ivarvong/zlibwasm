@@ -111,12 +111,12 @@ test('four times the input is four times the work, for all functions', async () 
 });
 
 test('an expected size that no buffer can have is no reason to fail before the end', () => {
-  const { Uint8Array: Real } = globalThis, plain = Buffer.alloc(200000, 'plain'), data = zlib.deflateSync(plain);
+  const { allocUnsafeSlow } = Buffer, plain = Buffer.alloc(200000, 'plain'), data = zlib.deflateSync(plain);
   let refused = 0;
-  globalThis.Uint8Array = new Proxy(Real, { construct(target, args, to) {
-    if (args[0] === plain.length && !refused++) throw new RangeError('Array buffer allocation failed');
-    return Reflect.construct(target, args, to);
-  } });
-  try { assert(plain.equals(inflateSync(data, 'zlib', { expectedSize: plain.length }).output)); } finally { globalThis.Uint8Array = Real; }
+  Buffer.allocUnsafeSlow = (size) => {
+    if (size === plain.length && !refused++) throw new RangeError('Array buffer allocation failed');
+    return allocUnsafeSlow(size);
+  };
+  try { assert(plain.equals(inflateSync(data, 'zlib', { expectedSize: plain.length }).output)); } finally { Buffer.allocUnsafeSlow = allocUnsafeSlow; }
   assert(refused);
 });

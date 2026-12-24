@@ -8,7 +8,7 @@ The source, `src/inflate.wat`, says what each part does. This page says why it i
 
 **One instance per stream.** State lives at constant addresses, so the inner loop has no base pointer to carry, and two streams cannot reach each other's data. An instance is 192 KiB and takes tens of microseconds to make.
 
-**The memory is fixed.** Three pages, minimum and maximum. In order: results and small tables, the CRC table, decoding tables, 64 KiB of input, and 96 KiB of output, of which 32 KiB serve as deflate's window. Output is written straight ahead. When less than 1 KiB of room is left, the last 32 KiB move down to the start, so a match never has to wrap around.
+**The memory is fixed.** Three pages, minimum and maximum. In order: results and small tables, the CRC table, decoding tables, 64 KiB of input, and 88 KiB of output, of which 32 KiB serve as deflate's window. So a step makes 56 KiB at most. Output is written straight ahead. When less than 1 KiB of room is left, the last 32 KiB move down to the start, so a match never has to wrap around.
 
 **No optimiser.** `tools/wat.js` turns each instruction in the source into one in the binary. That makes the source the thing to review and the thing to tune, and the build needs nothing but Node. `tests/disassemble.js`, which shares no code with the assembler, reads the binary and the source and finds the same instructions in both. What an optimiser does to size here can be done in the source: constant offsets in loads, one place where states drop their bits, no exports that nobody calls. What it does for speed the engine does again anyway.
 
@@ -22,17 +22,21 @@ node build.js --wat > inflate.wat && wat2wasm inflate.wat -o other.wasm && cmp o
 
 ## Decoding
 
-**Tables.** Codes up to 11 bits (8 for distances) decode with one lookup. Longer ones, which a compressor gives only to rare symbols, take a second: the first entry says where a small table for the rest of the code is. The first level for literals is as large as the longest code in it needs, up to 2^11, and is filled by doubling, so a small block pays for a small table. An entry says all there is to know about a symbol: how many bits to take, how many of them are the code, the base value, and a mask for the extra bits.
+**Tables.** Codes up to 11 bits (8 for distances) decode with one lookup. Longer ones, which a compressor gives only to rare symbols, take a second: the first entry says where a small table for the rest of the code is. The first level for literals is as large as the longest code in it needs, up to 2^11, and is filled by doubling, so a small block pays for a small table. An entry says how many bits to take, how many bytes that makes, and either those bytes or which length or distance it is and where its extra bits begin.
 
 With the second levels a table of literals and lengths takes up to 2,340 entries, and one of distances up to 400. `tests/enough.js` finds these numbers by searching all complete codes, as zlib's `enough.c` does, and the tests decode streams with the codes that reach them.
 
-**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its many variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 296 bytes of room are left. Each round loads 8 bytes, which makes at least 54 bits, and decodes up to three literals, or up to two and a match. That order needs no test for bits before the distance: 42 are the most that comes before it. Then 39 bits are needed, 15 for the distance code, 13 extra, and 11 to look up what follows before the match is copied, so that the next round does not wait for that lookup.
+**Two codes in one entry.** The bits that index the table often hold more than one code, so one entry can stand for two literals, or for a whole match: the length with its extra bits, and the code of the distance. Only the extra bits of the distance stay outside, because they are many and no two matches share them. In JSON and text 96 of 100 matches fit in 11 bits like this, in machine code about 80.
 
-The bit buffer is kept two bits higher than it need be. An entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift, and that is on the one path that everything else waits for.
+Such entries take about as long to make as a kilobyte takes to decode. So it is left until the fast loop has made 128 bytes of a block, and done then only if there are input and room enough that the block may go on for a while; `$join` in the source is that second pass. What follows a code in the index is the beginning of the next one, whatever the first code was. So `$join` first writes down what can follow, once, and then adds it to the entries of each code four at a time. With at least 2 KiB of input at hand it makes the table twice as large as well, 2^12 entries. That finds more to join, but is a loss for less.
 
-Matches are copied 32 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
+**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its many variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 388 bytes of room are left. Each round loads 8 bytes twice, which makes at least 54 bits each time, and takes four entries.
 
-**Two literals at once.** Where two codes fit in 11 bits, one entry can hold both literals. Making such entries (`$pair`) costs as much as decoding a few kilobytes, and only pays where literals with short codes follow each other. So it is left until the fast loop has made 2 KiB of a block, and then done only if a tenth of the table would hold pairs, which the code lengths tell. A table with less than 11 bits is doubled up to that first, or a small alphabet, which gains most, would have no pairs.
+What comes next, a literal or a match, is what a processor cannot foresee, and each time it guesses wrong it could have decoded two entries instead. So the loop doesn't ask. Every entry copies 32 bytes to the output and then moves on by as many as count. For a match they come from its distance back; for literals they come from the table, whose entry has the literals in it, byte by byte. Only what does not fit this leaves the straight path: matches of more than 32 bytes, or those so close that they overlap what is copied at once, codes that need the second level, a length whose distance is not in its entry, and the end of the block.
+
+The bit buffer is kept two bits higher than it need be. An entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift, and that is on the one path that everything else waits for. The next entry is looked up before the copy of this one, for the same reason.
+
+Longer matches are copied 32 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
 
 **The careful path** does the same one symbol at a time, and only believes bits that are there. At the end of input the missing bits read as zero, so a lookup can find the wrong entry; it is right exactly when its length is no more than the bits at hand, because no code is a prefix of another.
 
@@ -46,9 +50,11 @@ These hold whenever a state runs. The names are those in the source.
 2. `WB <= $wp <= $stop <= $oend <= WLIMIT`. Outside the fast loop nothing is written at or above `$stop`.
 3. Bits of `$bb` at and above `$bc` are zero outside the fast loop.
 4. A match starts at `$wp - $dist >= WB`. The distance is checked against the output so far when it is decoded. A slide keeps 32 KiB, and no distance is larger.
-5. A round of the fast loop starts at least 296 bytes below `$oend` and writes at most 4 + 258 + 31 = 293: two entries of two literals, a match, and the rest of the last 32 bytes copied.
+5. A round of the fast loop starts at least 388 bytes below `$oend` and writes at most 3 × 32 + 258 + 31 = 385: three entries of up to 32 bytes, a longer match, and the rest of the last 32 bytes copied.
 
 `$build` refuses an over-subscribed set of lengths before it writes a table, so every index it computes has at most as many bits as the table, and the second levels take up no more than the search above says. Code lengths go to `LENS` only if they stay within the 316 the header may ask for; the store that writes them may reach 15 bytes further.
+
+The 32 bytes copied for a match may lie partly beyond what has been written, at `$wp` or above. They are then written over by what comes next, or lie above the end of the output, where nobody looks. Those copied for literals come from the table and what is next to it.
 
 An argument can be wrong, so there is a check as well. `tests/bounds.js` rewrites the module so that every load, store, copy and fill first asks whether this function may touch this region, and whether the input it reads was ever written. Random streams run on it in the test suite, and for as long as you like with `node tests/fuzz.js --bounds`. It does not notice an access to the wrong place inside the right region; that is left to the comparison with zlib.
 
@@ -60,7 +66,7 @@ An argument can be wrong, so there is a check as well. `tests/bounds.js` rewrite
 
 ## Why a step is bounded
 
-Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`), and what the blocks count for is no longer there for the rest of the step to read. That keeps one step from doing the worst of both: many tables, and then as many slow codes as fit. `tests/work.test.js` holds steps to a number of operations, for streams made to come near it. `node bench/bench.js` prints the longest step for such streams, and for others made to be slow, such as those in which most codes need the second lookup.
+Each pass through a state uses input bits, writes output, or moves to another state that will; no cycle does neither. So work grows with bytes in plus bytes out, with one exception: a dynamic block builds three tables, and its header can be as short as a dozen bytes. So each block counts as 1 KiB of input on top of its bytes (`BLOCKCOST`), and `$join` as two more, and what the blocks count for is no longer there for the rest of the step to read. That keeps one step from doing the worst of both: many tables, and then as many slow codes as fit. `tests/work.test.js` holds steps to a number of operations, for streams made to come near it. `node bench/bench.js` prints the longest step for such streams, and for others made to be slow, such as those in which most codes need the second lookup.
 
 ## Agreement with zlib
 
@@ -69,6 +75,10 @@ A stream is sound, truncated or corrupt exactly when zlib says so. That includes
 After an error, `consumed` is not meaningful: the fast loop and the careful path stop at slightly different places.
 
 The references are Node's zlib, which is Chromium's fork, and, with `--python`, the zlib Python was built with.
+
+## Output in one piece
+
+`inflateSync` returns one array, but often nobody knows how large it will be. Memory that a process touches for the first time costs more than decoding into it, because the system has to find it and fill it with zeros. So the output goes into blocks that are kept for the next call, and is copied once at the end, into an array of the right size. The blocks, up to a megabyte in one, are held by weak references: they last while the calls come close together, and the garbage collector may take them at any time. In Node the final array comes from `Buffer.allocUnsafeSlow`, which leaves out the zeros. It is filled to the last byte before anybody sees it, and `tests/buffers.test.js` checks that.
 
 ## Streams
 

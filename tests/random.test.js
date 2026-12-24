@@ -26,7 +26,7 @@ test('the memory check does catch a stray access', () => {
   const without = (name, rule) => run({ ...policy, [name]: rule });
   assert.equal(run(policy), 'done');
   assert.throws(() => without('step i32.store8', [[], []]), /\$step i32\.store8 writes 1 bytes at 0x/);
-  assert.throws(() => without('fast i32.store16', [[], []]), /\$fast i32\.store16 writes 2 bytes at 0x/);
+  assert.throws(() => without('fast v128.store', [[], []]), /\$fast v128\.store writes 16 bytes at 0x/);
   assert.throws(() => without('step i64.load8_u', [[], []]), /\$step i64\.load8_u reads 1 bytes at 0x/);
   assert.throws(() => without('step i32.load8_u', [policy['step i32.load8_u'][0].slice(1), []]), /\$step i32\.load8_u reads 1 bytes at 0x/);
 });

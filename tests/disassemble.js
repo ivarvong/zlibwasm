@@ -21,10 +21,10 @@ const ONE = table([0x00, 'unreachable nop block loop if else'], [0x0b, 'end br b
   [0xa7, 'i32.wrap_i64 i32.trunc_f32_s i32.trunc_f32_u i32.trunc_f64_s i32.trunc_f64_u i64.extend_i32_s i64.extend_i32_u i64.trunc_f32_s i64.trunc_f32_u i64.trunc_f64_s i64.trunc_f64_u'],
   [0xb2, 'f32.convert_i32_s f32.convert_i32_u f32.convert_i64_s f32.convert_i64_u f32.demote_f64 f64.convert_i32_s f64.convert_i32_u f64.convert_i64_s f64.convert_i64_u f64.promote_f32']);
 const AFTER_FC = table([4, 'i64.trunc_sat_f32_s i64.trunc_sat_f32_u i64.trunc_sat_f64_s i64.trunc_sat_f64_u'], [10, 'memory.copy memory.fill']);
-const AFTER_FD = table([0, 'v128.load'], [11, 'v128.store v128.const i8x16.shuffle i8x16.swizzle i8x16.splat i16x8.splat i32x4.splat i64x2.splat'], [27, 'i32x4.extract_lane i32x4.replace_lane'],
+const AFTER_FD = table([0, 'v128.load'], [11, 'v128.store v128.const i8x16.shuffle i8x16.swizzle i8x16.splat i16x8.splat i32x4.splat i64x2.splat'], [27, 'i32x4.extract_lane i32x4.replace_lane'], [55, 'i32x4.eq i32x4.ne i32x4.lt_s i32x4.lt_u i32x4.gt_s i32x4.gt_u i32x4.le_s i32x4.le_u i32x4.ge_s i32x4.ge_u'],
   [77, 'v128.not v128.and v128.andnot v128.or v128.xor v128.bitselect v128.any_true'],
   [124, 'i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_s i32x4.extadd_pairwise_i16x8_u'],
-  [135, 'i16x8.extend_low_i8x16_s i16x8.extend_high_i8x16_s i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.shl i16x8.shr_s i16x8.shr_u i16x8.add'], [174, 'i32x4.add'], [186, 'i32x4.dot_i16x8_s']);
+  [135, 'i16x8.extend_low_i8x16_s i16x8.extend_high_i8x16_s i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.shl i16x8.shr_s i16x8.shr_u i16x8.add'], [171, 'i32x4.shl i32x4.shr_s i32x4.shr_u i32x4.add'], [186, 'i32x4.dot_i16x8_s']);
 const TYPES = new Map([[0x7f, 'i32'], [0x7e, 'i64'], [0x7d, 'f32'], [0x7c, 'f64'], [0x7b, 'v128']]);
 const KINDS = ['func', 'table', 'memory', 'global'];
 

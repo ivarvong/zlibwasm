@@ -12,7 +12,7 @@
 ;;   1. constants: memory layout, table entries, states, results
 ;;   2. input region: begin, commit, skip
 ;;   3. checksums: CRC-32 and Adler-32
-;;   4. Huffman tables: build, pair, decode
+;;   4. Huffman tables: build, join, decode
 ;;   5. the decoder: lengths and the fast loop, and step, one bounded piece of
 ;;      work per call
 ;;
@@ -22,8 +22,12 @@
 (@const PAGES     3)
 
 ;; Literal and length codes of up to LROOT bits, and distance codes of up to
-;; DROOT, are decoded with one lookup, longer ones with two.
+;; DROOT, are decoded with one lookup, longer ones with two. A table that $join has
+;; gone over may be indexed with LWIDE bits. So the second level begins behind
+;; 2^LWIDE entries.
 (@const LROOT     11)
+(@const LWIDE     12)
+(@const LFIRST    4096)
 (@const DROOT     8)
 
 ;; 0x0000 is left unused, so that a stray null pointer is visible in tests.
@@ -33,78 +37,97 @@
 (@const ORDER     0xC0)      ;; order of the code-length lengths:    19 bytes
 (@const CSYM      0xE0)      ;; entries of the code-length symbols:  19 x u32
 (@const LSYM      0x140)     ;; entries of the literals and lengths: 288 x u32
-(@const DSYM      0x5C0)     ;; entries of the distance symbols:     32 x u64
-(@const CRC       0x800)     ;; slice-by-8 CRC-32 tables:            8 x 256 x u32
-(@const PERM      0x2800)    ;; PERM[d][i] = i mod d:                16 x 16 bytes
-(@const CLENS     0x2900)    ;; code-length lengths:                 19 bytes
-(@const STEP      0x2930)    ;; STEP[d] = largest multiple of d that is <= 16
-(@const SORTED    0x2940)    ;; scratch of $build: symbols by (length, symbol), 288 x u16
-(@const CODES     0x2B80)    ;; decoding table of the code-length code: 128 x u32
+(@const DSYM      0x5C0)     ;; entries of the distance symbols:     32 x u32
+(@const DBASE     0x640)     ;; bases, plus PLACE, and masks of extra bits: 32 x 2 x u32
+(@const LBASE     0x740)     ;; the same for lengths, without PLACE: 32 x 2 x u32
+(@const DSORTED   0x840)     ;; what SORTED is, for distances:       32 x u16
+(@const NEAR      0x880)     ;; NEAR[n] = first distance symbol whose distances are all >= n, n <= 16
+(@const CRC       0x900)     ;; slice-by-8 CRC-32 tables:            8 x 256 x u32
+(@const PERM      0x2900)    ;; PERM[d][i] = i mod d:                16 x 16 bytes
+(@const CLENS     0x2A00)    ;; code-length lengths:                 19 bytes
+(@const STEP      0x2A30)    ;; STEP[d] = largest multiple of d that is <= 16
+(@const SORTED    0x2A40)    ;; scratch of $build: symbols by (length, symbol), 288 x u16
+(@const CODES     0x2C80)    ;; decoding table of the code-length code: 128 x u32
 ;; Decoding tables of the current block. The first 2^root entries are found
 ;; with the next root bits; the tables for longer codes follow them. The sizes
 ;; are the most that any code needs, see docs/DESIGN.md.
-(@const LTAB      0x2D80)    ;; literals and lengths:                2342 x u32
-(@const DTAB      LTAB+4*2344)   ;; distances:                       402 x u64
+(@const LTAB      0x2E80)    ;; literals and lengths:                4388 x u32
+(@const PLACE     LTAB+1)    ;; where the first entry has its literals: see $fast
+(@const DTAB      LTAB+4*LFIRST+4*292)   ;; distances:                       402 x u32
 ;; The same for the fixed code
-(@const FLTAB     DTAB+8*402)    ;;                                  512 x u32
-(@const FDTAB     FLTAB+4*512)   ;;                                  256 x u64
-(@const FOLD      0x6F00)    ;; scratch of $crc32: FHIST bytes, and room for FCHUNK more
+(@const FLTAB     DTAB+4*402)    ;;                                  512 x u32
+(@const FDTAB     FLTAB+4*512)   ;;                                  256 x u32
+;; Scratch, for two functions that never run at the same time
+(@const SECOND    FDTAB+4*256)   ;; of $join: literals to go second, 1024 x u32
+(@const REST      SECOND+4*1024) ;; of $join: distances,             256 x u32
+(@const FOLD      0x8600)    ;; of $crc32: FHIST bytes, and room for FCHUNK more
 (@const FHIST     304)
 (@const FCHUNK    2048)
 (@const FTAIL     320)       ;; the most that is left at the end
 (@const FMIN      600)       ;; shorter data goes through the tables
-(@const LENS      0x7C00)    ;; code lengths of the current block:   316 bytes, and 15 more
-(@const IN        0x8000)    ;; input region: the host writes compressed bytes here
+(@const LENS      0x9A00)    ;; code lengths of the current block:   316 bytes, and 15 more
+(@const IN        0xA000)    ;; input region: the host writes compressed bytes here
 (@const IN_SIZE   0x10000)
 (@const IN_END    IN+IN_SIZE)
 (@const WB        IN_END)    ;; window and output, to the end of memory
 (@const WHIST     32768)
-(@const OUTCAP    65536)
+(@const OUTCAP    57344)
 (@const WLIMIT    WB+WHIST+OUTCAP)
 
-;; Table entries, u32 for literals and lengths, u64 for distances:
-;;   bits 0..5    bits to take from the stream: the code and its extra bits
-;;   bits 8..13   the code alone, plus 2: see $fast
-;;   bits 14, 15  SPECIAL, LITERAL, or neither: a length or a distance
-;; and then
-;;   a literal    bits 16..23  the byte     bits 6, 7    1; or 2, if
-;;                bits 24..31  is one more, that follows it: see $pair. Then
-;;                bits 0..5 count both codes, and bits 8..13 the first.
-;;   a length     bits 16..24  its base     bits 25..31  mask of the extra bits
-;;   a distance   bits 16..31  its base     bits 32..44  mask of the extra bits
-;;   SPECIAL      END, INVALID, or neither: the code is longer than the root.
-;;                bits 16..27 say where its table starts, in entries, and bits
-;;                28..31 with how many more bits it is indexed. This entry
-;;                takes no bits itself.
-;; Bits 6 and 7 can be used because counts of bits are taken mod 64.
+;; Table entries, u32, by bytes:
+;;   0  bits 0..5   bits to take from the stream: codes and extra bits
+;;      bit 6       LITERAL
+;;   1  a literal, or else in bits 8..13 where the extra bits begin, plus 2
+;;   2  a second literal that follows it, or else the length or distance symbol
+;;      times 8: LBASE and DBASE, which that is an index into, have the rest
+;;   3  how many bytes this makes, or what else it is
+;; What there is:
+;;   literals     one or two of them. Two come from $join.
+;;   a match      3 to 226 bytes, also from $join. The extra bits are those of the distance.
+;;   LENGTH       a length alone. The code of a distance follows.
+;;   a distance   0 in byte 3
+;;   ELSEWHERE    the code is longer than the root. Bits 8..20 say where its table
+;;                starts, in entries, and bits 21..23 with how many more bits it is
+;;                indexed. This entry takes no bits itself.
+;;   END          the end of the block
+;;   INVALID      bits that are no code, or a symbol that must not occur
+;; What "plus 2" is for: see $fast.
 ;;
 ;; For the code-length code they are runs, see $lengths:
-;;   bits 0..3    bits to take            bits 4..7    the length to repeat
-;;   bits 8..13   the code alone, plus 2  bit 14       SPECIAL: repeat the last one
-;;   bits 16..24  how often               bits 25..31  mask of extra bits, that add to it
-(@const LITERAL   0x8000)
-(@const SPECIAL   0x4000)
-(@const END       0x40)
-(@const INVALID   0x80)
-(@const ONEBIT    0x101)     ;; adds one bit to the code
+;;   bits 0..5    bits to take            bits 14..17  the length to repeat
+;;   bits 8..13   where the extra bits begin, plus 2
+;;   bit 18       REPEAT: repeat the last one instead
+;;   bits 19..22  how often               bits 23..29  mask of extra bits, that add to it
+(@const LITERAL   0x40)
+(@const ONE       0x1000000) ;; one byte of output
+(@const LENGTH    0xFC000000)
+(@const ELSEWHERE 0xFD000000)
+(@const END       0xFE000000)
+(@const INVALID   0xFF000000)
+(@const REPEAT    0x40000)   ;; in CODES
+(@const ONEBIT    0x101)     ;; one bit more in the code; but for literals
 
 ;; The decoder keeps output linear: bytes go to $wp in WB..WLIMIT, and when
 ;; less than SLIDE bytes of room are left the last 32 KiB move down to WB.
 (@const SLIDE     1024)
 ;; The fast loop runs while 8 input bytes and FASTOUT bytes of room are left.
-;; One round writes at most two entries of two literals, a match of 258 bytes
-;; and 31 bytes past it: 293.
-(@const FASTOUT   296)
+;; One round writes at most three matches of 32 bytes, one of 258 bytes and 31
+;; bytes past it: 385.
+(@const FASTOUT   388)
 ;; What a block counts for in a step's budget, on top of its bytes. The tables
 ;; of a dynamic block take as long to build as a few kilobytes take to
 ;; decode, and its header can be a dozen bytes. Without this the time of a step
-;; would not follow its budget. $pair counts for two more.
+;; would not follow its budget. $join counts for two more.
 (@const BLOCKCOST 1024)
-;; When $fast has made TRIAL bytes of a block, it is looked at once whether entries with
-;; two literals are worth making: they are if they would fill a tenth of the
-;; table. PAIRSHARE is that tenth, in 2^-22.
-(@const TRIAL     2048)
-(@const PAIRSHARE 400000)
+;; When $fast has made TRIAL bytes of a block, $join goes over its table. That
+;; takes as long as decoding a kilobyte, so it is only done if the block may have
+;; that much: sooner if there are ENOUGH input and room for output, or
+;; else after LONGTRIAL.
+(@const TRIAL     128)
+(@const LONGTRIAL 2048)
+(@const ENOUGH    512)
+;; With that much input left, the wider table pays off.
+(@const PLENTY    2048)
 
 ;; formats
 (@const ZLIB      0)
@@ -161,6 +184,7 @@
   (global (export "result") i32 (i32.const RES))
 
   (data (i32.const ORDER) "\10\11\12\00\08\07\09\06\0a\05\0b\04\0c\03\0d\02\0e\01\0f")
+  (data (i32.const NEAR) "\00\00\01\02\03\04\05\05\06\06\07\07\07\07\08\08\08")
 
   ;; input cursor: unread bytes are [$ip, $iend), and IN <= $ip <= $iend <= IN_END
   (global $ip    (mut i32) (i32.const IN))
@@ -182,12 +206,13 @@
   (global $wp    (mut i32) (i32.const WB))        ;; write position
   (global $ck    (mut i32) (i32.const WB))        ;; output before it is in $check and $tout
   (global $lmask (mut i32) (i32.const 0))         ;; index mask of LTAB
-  (global $trial (mut i32) (i32.const 0))         ;; bytes until $pair looks at this block; 0 if it has
+  (global $trial (mut i32) (i32.const 0))         ;; bytes until $join goes over the tables of this block; 0 if it has
   (global $fixed (mut i32) (i32.const 0))         ;; the fixed code is in LTAB and DTAB
   (global $last  (mut i32) (i32.const 0))         ;; the current block is the last one
   (global $left  (mut i32) (i32.const 0))         ;; bytes left of a stored block, match or gzip field
   (global $dist  (mut i32) (i32.const 0))
   (global $nlen  (mut i32) (i32.const 0))         ;; dynamic block: literal/length codes,
+  (global $ncoded (mut i32) (i32.const 0))        ;;   those of them that have a length, for $join
   (global $nall  (mut i32) (i32.const 0))         ;;   those plus distance codes,
   (global $ncode (mut i32) (i32.const 0))         ;;   code-length codes,
   (global $have  (mut i32) (i32.const 0))         ;;   lengths read so far
@@ -399,7 +424,7 @@
 
   ;; Build the table at $t from $n code lengths (each 0..15) at $lens. $symtab
   ;; has the entry of each symbol, without the length of its code. $root says
-  ;; how many bits index the first level; for DROOT the entries are u64.
+  ;; how many bits index the first level.
   ;; Returns the index mask of the first level, or -1 if the lengths do not
   ;; form a usable code, by zlib's rules: the code must be complete, except
   ;; that a set with no codes is allowed, and so is a single code of length 1
@@ -422,8 +447,8 @@
   (func $build (param $lens i32) (param $n i32) (param $t i32) (param $root i32) (param $symtab i32) (result i32)
     (local $i i32) (local $len i32) (local $left i32) (local $p i32) (local $c i32) (local $huff i32)
     (local $syms i32) (local $size i32) (local $used i32) (local $x i32) (local $max i32) (local $w i64)
-    (local $wide i32) (local $first i32) (local $sub i32) (local $bits i32) (local $prefix i32) (local $next i32)
-    (local.set $wide (i32.add (i32.const 2) (i32.eq (local.get $root) (i32.const DROOT))))   ;; log2 of an entry's size
+    (local $sorted i32) (local $first i32) (local $sub i32) (local $bits i32) (local $prefix i32) (local $next i32)
+    (local.set $sorted (select (i32.const DSORTED) (i32.const SORTED) (i32.eq (local.get $root) (i32.const DROOT))))   ;; $join needs the other one later
     ;; Count the codes of each length. Eight zeros in a row, which dynamic
     ;; blocks are full of, are skipped at once. That load may reach 7 bytes
     ;; past the last length; what it finds there only decides between
@@ -454,23 +479,30 @@
       (then (if (i32.or (i32.ne (i32.load16_u (i32.const COUNT+2)) (local.get $used))
                         (i32.and (local.get $used) (i32.eq (local.get $root) (i32.const 7))))
         (then (return (i32.const -1))))))
-    ;; Sort the symbols by (length, symbol). Those without a code go behind the
-    ;; others: that costs a store, but a branch would often be mispredicted.
+    ;; Sort the symbols by (length, symbol), again without the zeros. The few that
+    ;; are not skipped go behind the others: that costs a store, but a branch would
+    ;; often be mispredicted.
     (i32.store16 (i32.const OFFS) (local.get $used))
+    (if (i32.eq (local.get $root) (i32.const LROOT)) (then (global.set $ncoded (local.get $used))))
     (local.set $i (i32.const 0))
     (loop $next
-      (local.set $p (i32.shl (i32.load8_u (i32.add (local.get $lens) (local.get $i))) (i32.const 1)))
-      (local.set $x (i32.load16_u offset=OFFS (local.get $p)))
-      (i32.store16 offset=SORTED (i32.shl (local.get $x) (i32.const 1)) (local.get $i))
-      (i32.store16 offset=OFFS (local.get $p) (i32.add (local.get $x) (i32.const 1)))
-      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))))
+      (if (i64.eqz (local.tee $w (i64.load align=1 (i32.add (local.get $lens) (local.get $i)))))
+        (then (local.set $i (i32.add (local.get $i) (i32.const 8))))
+        (else
+          (local.set $p (i32.shl (i32.and (i32.wrap_i64 (local.get $w)) (i32.const 15)) (i32.const 1)))
+          (local.set $x (i32.load16_u offset=OFFS (local.get $p)))
+          (i32.store16 (i32.add (local.get $sorted) (i32.shl (local.get $x) (i32.const 1))) (local.get $i))
+          (i32.store16 offset=OFFS (local.get $p) (i32.add (local.get $x) (i32.const 1)))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))))
+      (br_if $next (i32.lt_u (local.get $i) (local.get $n))))
     ;; the first level
     (local.set $first (local.get $root))
     (if (i32.eq (local.get $root) (i32.const LROOT))
       (then (local.set $first (call $min (local.get $max) (local.get $root)))))
     ;; what stands for a missing code; as a code length that is one zero, as in zlib
-    (i64.store (local.get $t) (select (i64.const 0x10301) (i64.const SPECIAL+INVALID+ONEBIT+0x200) (i32.eq (local.get $root) (i32.const 7))))
-    (local.set $size (i32.shl (i32.const 1) (local.get $wide)))
+    (i32.store (local.get $t) (select (i32.const 0x80301) (i32.const INVALID+0x301) (i32.eq (local.get $root) (i32.const 7))))
+    (local.set $syms (local.get $sorted))
+    (local.set $size (i32.const 4))
     (local.set $len (i32.const 1))
     (loop $length
       ;; double it, 16 bytes at a time; below that the store runs past the new
@@ -482,18 +514,23 @@
         (br_if $next (i32.lt_u (local.tee $p (i32.add (local.get $p) (i32.const 16))) (local.get $x))))
       (local.set $size (i32.shl (local.get $size) (i32.const 1)))
       (local.set $c (i32.load16_u offset=COUNT (i32.shl (local.get $len) (i32.const 1))))
+      (local.set $p (i32.mul (local.get $len) (i32.const ONEBIT)))
+      (local.set $i (i32.sub (i32.shl (i32.const 1) (local.get $len)) (i32.const 1)))
       (block $end (loop $code
         (br_if $end (i32.eqz (local.get $c)))
-        (call $put (local.get $wide) (i32.add (local.get $t) (i32.shl (local.get $huff) (local.get $wide)))
-                   (local.get $symtab) (i32.load16_u offset=SORTED (local.get $syms)) (local.get $len))
+        ;; $put and $after, but a call would take as long as they do
+        (local.set $x (i32.load (i32.add (local.get $symtab) (i32.shl (i32.load16_u (local.get $syms)) (i32.const 2)))))
+        (i32.store (i32.add (local.get $t) (i32.shl (local.get $huff) (i32.const 2))) (i32.add (local.get $x)
+          (select (local.get $len) (local.get $p) (i32.and (local.get $x) (i32.const LITERAL)))))
         (local.set $syms (i32.add (local.get $syms) (i32.const 2)))
-        (local.set $huff (call $after (local.get $huff) (local.get $len)))
+        (local.set $x (i32.shr_u (i32.const 0x80000000) (i32.clz (i32.xor (local.get $huff) (local.get $i)))))
+        (local.set $huff (i32.or (i32.and (local.get $huff) (i32.sub (local.get $x) (i32.const 1))) (local.get $x)))
         (local.set $c (i32.sub (local.get $c) (i32.const 1)))
         (br $code)))
       (br_if $length (i32.le_u (local.tee $len (i32.add (local.get $len) (i32.const 1))) (local.get $first))))
     ;; the second level
     (local.set $prefix (i32.const -1))
-    (local.set $next (i32.shl (i32.const 1) (local.get $root)))
+    (local.set $next (select (i32.const LFIRST) (i32.shl (i32.const 1) (local.get $root)) (i32.eq (local.get $root) (i32.const LROOT))))
     (loop $length
      (if (i32.le_u (local.get $len) (local.get $max))
       (then
@@ -516,13 +553,13 @@
               (local.set $left (i32.sub (i32.shl (local.get $left) (i32.const 1)) (i32.load16_u offset=COUNT (i32.shl (local.get $i) (i32.const 1)))))
               (br $grow)))
             (local.set $next (i32.add (local.get $next) (i32.shl (i32.const 1) (local.get $bits))))
-            (i32.store (i32.add (local.get $t) (i32.shl (local.get $prefix) (local.get $wide)))
-              (i32.or (i32.const SPECIAL)
-                      (i32.or (i32.shl (local.get $sub) (i32.const 16)) (i32.shl (local.get $bits) (i32.const 28)))))))
+            (i32.store (i32.add (local.get $t) (i32.shl (local.get $prefix) (i32.const 2)))
+              (i32.or (i32.const ELSEWHERE)
+                      (i32.or (i32.shl (local.get $sub) (i32.const 8)) (i32.shl (local.get $bits) (i32.const 21)))))))
         (local.set $x (i32.shr_u (local.get $huff) (local.get $root)))
         (loop $fill
-          (call $put (local.get $wide) (i32.add (local.get $t) (i32.shl (i32.add (local.get $sub) (local.get $x)) (local.get $wide)))
-                     (local.get $symtab) (i32.load16_u offset=SORTED (local.get $syms)) (local.get $len))
+          (call $put (i32.add (local.get $t) (i32.shl (i32.add (local.get $sub) (local.get $x)) (i32.const 2)))
+                     (local.get $symtab) (i32.load16_u (local.get $syms)) (local.get $len))
           (br_if $fill (i32.lt_u (local.tee $x (i32.add (local.get $x) (i32.shl (i32.const 1) (i32.sub (local.get $len) (local.get $root)))))
                                  (i32.shl (i32.const 1) (local.get $bits)))))
         (local.set $syms (i32.add (local.get $syms) (i32.const 2)))
@@ -534,11 +571,11 @@
     (i32.sub (i32.shl (i32.const 1) (local.get $first)) (i32.const 1)))
 
   ;; the entry of $sym, whose code has $len bits, to $to
-  (func $put (param $wide i32) (param $to i32) (param $symtab i32) (param $sym i32) (param $len i32)
-    (local.set $symtab (i32.add (local.get $symtab) (i32.shl (local.get $sym) (local.get $wide))))
-    (i32.store (local.get $to) (i32.add (i32.load (local.get $symtab)) (i32.add (i32.const 0x200) (i32.mul (local.get $len) (i32.const ONEBIT)))))
-    (if (i32.eq (local.get $wide) (i32.const 3))
-      (then (i32.store offset=4 (local.get $to) (i32.load offset=4 (local.get $symtab))))))
+  (func $put (param $to i32) (param $symtab i32) (param $sym i32) (param $len i32)
+    (local $e i32)
+    (local.set $e (i32.load (i32.add (local.get $symtab) (i32.shl (local.get $sym) (i32.const 2)))))
+    (i32.store (local.get $to) (i32.add (local.get $e)
+      (i32.mul (local.get $len) (select (i32.const 1) (i32.const ONEBIT) (i32.and (local.get $e) (i32.const LITERAL)))))))
 
   ;; The code after $huff, both $len bits with the first bit lowest: the last
   ;; bit that is 0 becomes 1, and those behind it 0.
@@ -548,70 +585,150 @@
       (i32.sub (i32.shl (i32.const 1) (local.get $len)) (i32.const 1))))))
     (i32.or (i32.and (local.get $huff) (i32.sub (local.get $bit) (i32.const 1))) (local.get $bit)))
 
-  ;; Where a literal is followed by another and the bits of both fit in the
-  ;; index, put both into the entry. The first one's length and byte stay where
-  ;; they are, so an entry that has been changed can still serve as a second.
-  ;; Returns 1 if it was worth it.
-  (func $pair (result i32)
-    (local $i i32) (local $e i32) (local $f i32) (local $n i32)
-    ;; Is it worth it? Add up the share of entries that would hold two. All codes
-    ;; of $n bits take up 2^-$n of the table; $e and $f add up in 2^-22.
-    (memory.fill (i32.const COUNT) (i32.const 0) (i32.const 32))
-    (loop $next
-      (local.set $n (i32.shl (i32.load8_u offset=LENS (local.get $i)) (i32.const 1)))
-      (i32.store16 offset=COUNT (local.get $n) (i32.add (i32.load16_u offset=COUNT (local.get $n)) (i32.const 1)))
-      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 256))))
-    (local.set $n (i32.const 10))
-    (loop $next
-      ;; $e: codes of up to LROOT - $n bits; $f: pairs that start with one of $n bits
-      (local.set $e (i32.add (local.get $e) (i32.shl (i32.load16_u offset=COUNT (i32.shl (i32.sub (i32.const LROOT) (local.get $n)) (i32.const 1)))
-                                                      (local.get $n))))
-      (local.set $f (i32.add (local.get $f) (i32.shl (i32.mul (i32.load16_u offset=COUNT (i32.shl (local.get $n) (i32.const 1))) (local.get $e))
-                                                      (i32.sub (i32.const LROOT) (local.get $n)))))
-      (br_if $next (local.tee $n (i32.sub (local.get $n) (i32.const 1)))))
-    (if (i32.lt_u (local.get $f) (i32.const PAIRSHARE)) (then (return (i32.const 0))))
-    ;; A code without long codes has a small table. Pairs need all of it.
+  ;; Go over the tables of a block that has turned out to be worth it. What
+  ;; follows a code in the index is the start of the next one. Where that
+  ;; settles it, one entry takes both: two literals, or a length and the code of
+  ;; its distance. Then most of what compressed data is made of takes one
+  ;; lookup.
+  ;;
+  ;; The table is made 2^$root entries large first. All entries of a code of $n
+  ;; bits are filled at once: its index, and above it any $root-$n bits. SECOND
+  ;; and REST have, for these bits, what the other symbol adds to the entry.
+  ;; They are indexed with 10 and 8 bits. What needs more, or a second lookup, has
+  ;; got a number of bits there that never fits.
+  (func $join (param $root i32)
+    (local $i i32) (local $n i32) (local $k i32) (local $p i32) (local $huff i32) (local $sym i32) (local $e i32)
+    (local $shortest i32) (local $more i32) (local $extra i32) (local $len i32) (local $end i32) (local $gap i32)
+    (local $v v128) (local $was v128) (local $most v128) (local $least v128)
     (loop $double
       (local.set $n (i32.shl (i32.add (global.get $lmask) (i32.const 1)) (i32.const 2)))
-      (if (i32.lt_u (local.get $n) (i32.const 8192))
+      (if (i32.lt_u (local.get $n) (i32.shl (i32.const 4) (local.get $root)))
         (then
           (memory.copy (i32.add (i32.const LTAB) (local.get $n)) (i32.const LTAB) (local.get $n))
           (global.set $lmask (i32.add (i32.shl (global.get $lmask) (i32.const 1)) (i32.const 1)))
           (br $double))))
+    ;; the shortest code of a literal, or $root if none is shorter
+    (local.set $shortest (local.get $root))
+    (block $found (loop $next
+      (local.set $sym (i32.load16_u offset=SORTED (i32.shl (local.get $i) (i32.const 1))))
+      (if (i32.lt_u (local.get $sym) (i32.const 256))
+        (then (local.set $shortest (call $min (i32.load8_u offset=LENS (local.get $sym)) (local.get $root))) (br $found)))
+      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (global.get $ncoded)))))
+    ;; SECOND: a literal's bits, one more byte, and which. Only what can follow the shortest code is needed.
+    (local.set $end (call $min (i32.shl (i32.const 4) (i32.sub (local.get $root) (local.get $shortest))) (i32.const 4096)))
     (local.set $i (i32.const 0))
     (loop $next
-      (if (i32.and (local.tee $e (i32.load offset=LTAB (i32.shl (local.get $i) (i32.const 2)))) (i32.const LITERAL))
+      (local.set $v (v128.load offset=LTAB (local.get $i)))
+      (v128.store offset=SECOND align=4 (local.get $i) (v128.bitselect
+        (v128.or (v128.or (v128.and (local.get $v) (v128.const i32x4 63 63 63 63)) (v128.const i32x4 ONE ONE ONE ONE))
+                 (i32x4.shl (v128.and (local.get $v) (v128.const i32x4 0xff00 0xff00 0xff00 0xff00)) (i32.const 8)))
+        (v128.const i32x4 63 63 63 63)
+        ;; LITERAL, and up to 10 bits
+        (i32x4.le_u (v128.xor (v128.and (local.get $v) (v128.const i32x4 0x7f 0x7f 0x7f 0x7f)) (v128.const i32x4 LITERAL LITERAL LITERAL LITERAL)) (v128.const i32x4 10 10 10 10))))
+      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 16))) (local.get $end))))
+    ;; REST: distances as they are
+    (local.set $i (i32.const 0))
+    (loop $next
+      (local.set $v (v128.load offset=DTAB align=4 (local.get $i)))
+      (v128.store offset=REST align=4 (local.get $i) (v128.bitselect (local.get $v) (v128.const i32x4 0x3f00 0x3f00 0x3f00 0x3f00)
+        (i32x4.lt_u (local.get $v) (v128.const i32x4 ONE ONE ONE ONE))))
+      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 16))) (i32.const 1024))))
+    ;; Now the codes, as in $build. At least two bits have to be left, because four entries are filled at once.
+    (local.set $i (i32.const 0))
+    (block $done (loop $code
+      (local.set $sym (i32.load16_u offset=SORTED (i32.shl (local.get $i) (i32.const 1))))
+      (local.set $n (i32.load8_u offset=LENS (local.get $sym)))
+      (br_if $done (i32.gt_u (local.get $n) (i32.sub (local.get $root) (i32.const 2))))
+      (local.set $e (i32.load offset=LTAB (local.tee $p (i32.shl (local.get $huff) (i32.const 2)))))
+      (local.set $was (i32x4.splat (local.get $e)))
+      (if (i32.lt_u (local.get $sym) (i32.const 256))
         (then
-          (local.set $n (i32.sub (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 63)) (i32.const 2)))
-          (local.set $f (i32.load offset=LTAB (i32.shl (i32.shr_u (local.get $i) (local.get $n)) (i32.const 2))))
-          (local.set $n (i32.add (local.get $n) (i32.sub (i32.and (i32.shr_u (local.get $f) (i32.const 8)) (i32.const 63)) (i32.const 2))))
-          (if (i32.and (i32.and (i32.shr_u (local.get $f) (i32.const 15)) (i32.const 1)) (i32.le_u (local.get $n) (i32.const LROOT)))
+          (if (i32.le_u (i32.add (local.get $n) (local.get $shortest)) (local.get $root))
             (then
-              (i32.store offset=LTAB (i32.shl (local.get $i) (i32.const 2))
-                (i32.or (i32.or (i32.and (local.get $e) (i32.const 0xffbf00)) (i32.const 0x80))
-                        (i32.or (local.get $n) (i32.shl (i32.and (local.get $f) (i32.const 0xff0000)) (i32.const 8)))))))))
-      (br_if $next (i32.le_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (global.get $lmask))))
-    (i32.const 1))
+              (local.set $most (i32x4.splat (i32.sub (local.get $root) (local.get $n))))
+              (local.set $end (i32.shl (i32.const 4) (i32.sub (local.get $root) (local.get $n))))
+              (local.set $gap (i32.shl (i32.const 4) (local.get $n)))
+              (local.set $k (i32.const 0))
+              (loop $next
+                (local.set $v (v128.load offset=SECOND align=4 (i32.and (local.get $k) (i32.const 4095))))
+                (local.set $v (i32x4.add (local.get $was) (v128.and (local.get $v)
+                  (i32x4.le_u (v128.and (local.get $v) (v128.const i32x4 63 63 63 63)) (local.get $most)))))
+                ;; four entries, 2^$n apart
+                (i32.store offset=LTAB (local.get $p) (i32x4.extract_lane 0 (local.get $v)))
+                (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 1 (local.get $v)))
+                (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 2 (local.get $v)))
+                (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 3 (local.get $v)))
+                (local.set $p (i32.add (local.get $p) (local.get $gap)))
+                (br_if $next (i32.lt_u (local.tee $k (i32.add (local.get $k) (i32.const 16))) (local.get $end)))))))
+        (else
+          ;; 256 is the end of the block, and 284 and 285 are for lengths that do not fit in byte 3
+          (local.set $extra (i32.sub (i32.and (local.get $e) (i32.const 63)) (local.get $n)))
+          (if (i32.and (i32.lt_u (i32.sub (local.get $sym) (i32.const 257)) (i32.const 27))
+                       (i32.le_u (i32.add (local.get $n) (local.get $extra)) (i32.sub (local.get $root) (i32.const 2))))
+            (then
+              ;; each value of the extra bits makes a code of its own, of $n + $extra bits
+              (local.set $len (i32.load offset=LBASE (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255))))
+              (local.set $n (i32.add (local.get $n) (local.get $extra)))
+              (local.set $most (i32x4.splat (i32.shl (i32.sub (i32.add (local.get $root) (i32.const 2)) (local.get $n)) (i32.const 8))))
+              (local.set $end (i32.shl (i32.const 4) (i32.sub (local.get $root) (local.get $n))))
+              (local.set $gap (i32.shl (i32.const 4) (local.get $n)))
+              (local.set $more (i32.const 0))
+              (loop $each
+                ;; $fast copies 16 bytes at a time. A match that reaches into itself, from closer than that, is left to its slower path.
+                (local.set $least (i32x4.splat (i32.shl (i32.load8_u offset=NEAR (select (local.get $len) (i32.const 16) (i32.lt_u (local.get $len) (i32.const 16)))) (i32.const 19))))
+                (local.set $e (i32.add (i32.shl (local.get $len) (i32.const 24)) (i32.mul (local.get $n) (i32.const ONEBIT))))
+                (local.set $p (i32.shl (i32.or (local.get $huff) (i32.shl (local.get $more) (i32.sub (local.get $n) (local.get $extra)))) (i32.const 2)))
+                (local.set $k (i32.const 0))
+                (loop $next
+                  (local.set $v (v128.load offset=REST align=4 (i32.and (local.get $k) (i32.const 1023))))
+                  (local.set $v (v128.bitselect (i32x4.add (local.get $v) (i32x4.splat (local.get $e))) (local.get $was)
+                    (v128.and (i32x4.le_u (v128.and (local.get $v) (v128.const i32x4 0x3f00 0x3f00 0x3f00 0x3f00)) (local.get $most))
+                              (i32x4.ge_u (local.get $v) (local.get $least)))))
+                  (i32.store offset=LTAB (local.get $p) (i32x4.extract_lane 0 (local.get $v)))
+                  (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 1 (local.get $v)))
+                  (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 2 (local.get $v)))
+                  (i32.store offset=LTAB (local.tee $p (i32.add (local.get $p) (local.get $gap))) (i32x4.extract_lane 3 (local.get $v)))
+                  (local.set $p (i32.add (local.get $p) (local.get $gap)))
+                  (br_if $next (i32.lt_u (local.tee $k (i32.add (local.get $k) (i32.const 16))) (local.get $end))))
+                (local.set $len (i32.add (local.get $len) (i32.const 1)))
+                (br_if $each (i32.lt_u (local.tee $more (i32.add (local.get $more) (i32.const 1))) (i32.shl (i32.const 1) (local.get $extra)))))
+              (local.set $n (i32.sub (local.get $n) (local.get $extra)))))))
+      ;; $after
+      (local.set $p (i32.shr_u (i32.const 0x80000000) (i32.clz (i32.xor (local.get $huff) (i32.sub (i32.shl (i32.const 1) (local.get $n)) (i32.const 1))))))
+      (local.set $huff (i32.or (i32.and (local.get $huff) (i32.sub (local.get $p) (i32.const 1))) (local.get $p)))
+      (br_if $code (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (global.get $ncoded))))))
 
   ;; The next symbol's entry from the table at LTAB or DTAB, or 0 if $avail
   ;; bits do not settle it. The bits above $avail read as zero, so the entry
-  ;; found may belong to another code; it is right exactly when its code is no
-  ;; longer than $avail.
-  (func $decode (param $t i32) (param $bits i32) (param $avail i32) (result i64)
-    (local $e i64) (local $x i32) (local $wide i32) (local $root i32)
-    (local.set $wide (i32.add (i32.const 2) (i32.eq (local.get $t) (i32.const DTAB))))
-    (local.set $root (select (i32.const DROOT) (i32.const LROOT) (i32.eq (local.get $wide) (i32.const 3))))
-    (local.set $x (i32.and (local.get $bits) (select (i32.const 255) (global.get $lmask) (i32.eq (local.get $wide) (i32.const 3)))))
-    (local.set $e (i64.load align=4 (i32.add (local.get $t) (i32.shl (local.get $x) (local.get $wide)))))
-    (if (i64.eq (i64.and (local.get $e) (i64.const SPECIAL+END+INVALID)) (i64.const SPECIAL))
+  ;; found may belong to another code; it is right exactly when its codes are no
+  ;; longer than $avail. Of two literals only the first is returned.
+  (func $decode (param $t i32) (param $bits i32) (param $avail i32) (result i32)
+    (local $e i32) (local $n i32) (local $root i32)
+    (local.set $root (select (i32.const DROOT) (i32.const LROOT) (i32.eq (local.get $t) (i32.const DTAB))))
+    (local.set $e (i32.load (i32.add (local.get $t) (i32.shl
+      (i32.and (local.get $bits) (select (i32.const 255) (global.get $lmask) (i32.eq (local.get $t) (i32.const DTAB)))) (i32.const 2)))))
+    (if (i32.eq (i32.shr_u (local.get $e) (i32.const 24)) (i32.const 0xFD))
       (then
-        (local.set $x (i32.add
-          (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xfff))
+        (local.set $e (i32.load (i32.add (local.get $t) (i32.shl (i32.add
+          (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 0x1fff))
           (i32.and (i32.shr_u (local.get $bits) (local.get $root))
-                   (i32.sub (i32.shl (i32.const 1) (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 28))) (i32.const 1)))))
-        (local.set $e (i64.load align=4 (i32.add (local.get $t) (i32.shl (local.get $x) (local.get $wide)))))))
-    (select (local.get $e) (i64.const 0)
-      (i32.le_u (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 8)) (i32.const 63)) (i32.add (local.get $avail) (i32.const 2)))))
+                   (i32.sub (i32.shl (i32.const 1) (i32.and (i32.shr_u (local.get $e) (i32.const 21)) (i32.const 7))) (i32.const 1)))) (i32.const 2)))))))
+    (if (i32.and (local.get $e) (i32.const LITERAL))
+      (then
+        (if (i32.gt_u (local.get $e) (i32.const 2*ONE))
+          (then (local.set $e (i32.or (i32.and (local.get $e) (i32.const 0xff40)) (i32.load8_u offset=LENS (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 255)))))))
+        (local.set $n (i32.and (local.get $e) (i32.const 63))))
+      (else (local.set $n (i32.sub (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 63)) (i32.const 2)))))
+    (select (local.get $e) (i32.const 0) (i32.le_u (local.get $n) (local.get $avail))))
+
+  ;; the length or distance that $bb and the entry $e say; $t is LBASE or DBASE
+  (func $value (param $t i32) (param $bb i64) (param $e i32) (result i32)
+    (local.set $t (i32.add (local.get $t) (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255))))
+    (i32.add (i32.load (local.get $t)) (i32.and (call $from (local.get $bb) (local.get $e)) (i32.load offset=4 (local.get $t)))))
+
+  ;; $bb from bit $e >> 8 on, less the 2 that entries have added there
+  (func $from (param $bb i64) (param $e i32) (result i32)
+    (i32.wrap_i64 (i64.shr_u (i64.shl (local.get $bb) (i64.const 2)) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))))
 
   ;; Extra bits of the $i-th length or distance: one more every 2^$group
   ;; symbols, after the first two groups.
@@ -632,42 +749,44 @@
       (i32.store offset=CRC (i32.shl (local.get $i) (i32.const 2)) (local.get $c))
       ;; the first 256 literal entries, and code lengths up to 15, are their own value
       (i32.store offset=LSYM (i32.shl (local.get $i) (i32.const 2))
-        (local.tee $c (i32.or (i32.shl (local.get $i) (i32.const 16)) (i32.const LITERAL+END))))
+        (i32.or (i32.shl (local.get $i) (i32.const 8)) (i32.const LITERAL+ONE)))
       (if (i32.lt_u (local.get $i) (i32.const 16))
-        (then (i32.store offset=CSYM (i32.shl (local.get $i) (i32.const 2)) (i32.or (i32.const 0x10000) (i32.shl (local.get $i) (i32.const 4))))))
+        (then (i32.store offset=CSYM (i32.shl (local.get $i) (i32.const 2)) (i32.or (i32.const 0x80200) (i32.shl (local.get $i) (i32.const 14))))))
       (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 256))))
     (loop $next
       (i32.store offset=CRC (i32.shl (local.get $i) (i32.const 2))
         (call $crcbyte (i32.load offset=CRC-1024 (i32.shl (local.get $i) (i32.const 2))) (i32.const 0)))
       (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 2048))))
     ;; code lengths 16: copy the last 3..6 times; 17, 18: 3..10, 11..138 zeros
-    (i32.store (i32.const CSYM+64) (i32.const 0x06030002+SPECIAL))
-    (i32.store (i32.const CSYM+68) (i32.const 0x0E030003))
-    (i32.store (i32.const CSYM+72) (i32.const 0xFE0B0007))
+    (i32.store (i32.const CSYM+64) (i32.const 0x01980202+REPEAT))
+    (i32.store (i32.const CSYM+68) (i32.const 0x03980203))
+    (i32.store (i32.const CSYM+72) (i32.const 0x3FD80207))
     ;; 256 ends the block; 257..284 are lengths from 3; 285 is length 258
-    (i32.store (i32.const LSYM+1024) (i32.const SPECIAL+END))
+    (i32.store (i32.const LSYM+1024) (i32.const END+0x200))
     (local.set $i (i32.const 0))
     (local.set $c (i32.const 3))
     (loop $next
       (local.set $j (call $extra (local.get $i) (i32.const 2)))
-      (i32.store offset=LSYM+1028 (i32.shl (local.get $i) (i32.const 2))
-        (i32.or (i32.or (local.get $j) (i32.shl (local.get $c) (i32.const 16)))
-                (i32.shl (i32.sub (i32.shl (i32.const 1) (local.get $j)) (i32.const 1)) (i32.const 25))))
+      (i32.store offset=LSYM+1028 (i32.shl (local.get $i) (i32.const 2)) (i32.or (i32.or (local.get $j) (i32.const LENGTH+0x200)) (i32.shl (local.get $i) (i32.const 19))))
+      (i32.store offset=LBASE (i32.shl (local.get $i) (i32.const 3)) (local.get $c))
+      (i32.store offset=LBASE+4 (i32.shl (local.get $i) (i32.const 3)) (i32.sub (i32.shl (i32.const 1) (local.get $j)) (i32.const 1)))
       (local.set $c (i32.add (local.get $c) (i32.shl (i32.const 1) (local.get $j))))
       (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 28))))
-    (i32.store (i32.const LSYM+1140) (i32.const 0x1020000))
-    (i32.store (i32.const LSYM+1144) (i32.const SPECIAL+INVALID))
-    (i32.store (i32.const LSYM+1148) (i32.const SPECIAL+INVALID))
+    (i32.store (i32.const LSYM+1140) (i32.const LENGTH+0x200+28*0x80000))
+    (i32.store (i32.const LBASE+224) (i32.const 258))
+    (i32.store (i32.const LSYM+1144) (i32.const INVALID+0x200))
+    (i32.store (i32.const LSYM+1148) (i32.const INVALID+0x200))
     (local.set $i (i32.const 0))
     (local.set $c (i32.const 1))
     (loop $next
       (local.set $j (call $extra (local.get $i) (i32.const 1)))
-      (i32.store offset=DSYM (i32.shl (local.get $i) (i32.const 3)) (i32.or (local.get $j) (i32.shl (local.get $c) (i32.const 16))))
-      (i32.store offset=DSYM+4 (i32.shl (local.get $i) (i32.const 3)) (i32.sub (i32.shl (i32.const 1) (local.get $j)) (i32.const 1)))
+      (i32.store offset=DSYM (i32.shl (local.get $i) (i32.const 2)) (i32.or (i32.or (local.get $j) (i32.const 0x200)) (i32.shl (local.get $i) (i32.const 19))))
+      (i32.store offset=DBASE (i32.shl (local.get $i) (i32.const 3)) (i32.add (local.get $c) (i32.const PLACE)))
+      (i32.store offset=DBASE+4 (i32.shl (local.get $i) (i32.const 3)) (i32.sub (i32.shl (i32.const 1) (local.get $j)) (i32.const 1)))
       (local.set $c (i32.add (local.get $c) (i32.shl (i32.const 1) (local.get $j))))
       (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 30))))
-    (i32.store (i32.const DSYM+240) (i32.const SPECIAL+INVALID))
-    (i32.store (i32.const DSYM+248) (i32.const SPECIAL+INVALID))
+    (i32.store (i32.const DSYM+120) (i32.const INVALID+0x200))
+    (i32.store (i32.const DSYM+124) (i32.const INVALID+0x200))
     ;; PERM and STEP, for matches at distances 1..15
     (local.set $i (i32.const 16))
     (loop $next
@@ -747,130 +866,204 @@
   ;; stopped it, 1 at the end of the block, or an error. The output limit is not
   ;; looked at.
   ;;
-  ;; A round starts with $e, the entry of the next bits, and fills $bb to at
-  ;; least 54 bits. Then it takes up to three literals, or up to two and a
-  ;; match, or ends at a code of the second level: no more than 11 + 11 + 15 + 5
-  ;; bits to the end of a length. A distance takes up to 28, for which it may
-  ;; have to fill up again.
+  ;; Whether a literal or a match comes next cannot be foreseen, and to guess wrong
+  ;; costs as much as to decode two entries. So both are the same here: 32 bytes
+  ;; are copied to $wp, and $wp goes on by as many as count. A match has them
+  ;; at its distance, and literals have theirs in the table: bytes 1 and 2 of their
+  ;; entry. $src is less by PLACE than where they are, which for literals is $at,
+  ;; the offset of the entry. That saves an addition for each: DBASE has it in.
+  ;; For literals the distance is computed from nonsense, and not used.
   ;;
-  ;; $bc counts bits mod 64: what is above its low 6 bits means nothing. So the
-  ;; whole entry can be subtracted from it, and shifted by. $bb and $bc have two
-  ;; more bits than elsewhere, at the low end and without meaning. The code then
-  ;; begins at bit 2, and $bb and-ed with a mask is already the offset of an entry.
+  ;; What is not so simple has more than 32 in byte 3, and goes to $rare.
+  ;;
+  ;; $bb is filled up for every other entry. $bc then says 56 to 63 bits, but all
+  ;; 64 are good: those above are the same input that the next load brings
+  ;; again. An entry takes at most 12 + 13, or a length alone 20 and its distance 28. So after
+  ;; two there are still the 12 to look up the next one, before filling up.
+  ;;
+  ;; $bb and $bc have two more bits than elsewhere, at the low end and without
+  ;; meaning. The code then begins at bit 2, and $bb and-ed with a mask is already
+  ;; the offset of an entry.
   (func $fast (param $lastip i32) (param $lastwp i32) (result i32)
-    (local $bb i64) (local $bc i64) (local $ip i32) (local $wp i32) (local $e i64) (local $was i64)
-    (local $mask i32) (local $src i32) (local $end i32) (local $d i32) (local $rc i32) (local $v v128)
+    (local $bb i64) (local $bc i32) (local $ip i32) (local $wp i32) (local $e i32) (local $at i32) (local $next i32) (local $then i32) (local $was i64)
+    (local $mask i32) (local $n i32) (local $slot i32) (local $src i32) (local $len i32) (local $end i32) (local $d i32) (local $rc i32) (local $v v128)
     (local.set $bb (i64.shl (global.get $bb) (i64.const 2)))
-    (local.set $bc (i64.extend_i32_u (i32.add (global.get $bc) (i32.const 2))))
+    (local.set $bc (i32.add (global.get $bc) (i32.const 2)))
     (local.set $ip (global.get $ip))
     (local.set $wp (global.get $wp))
     (local.set $mask (i32.shl (global.get $lmask) (i32.const 2)))
-    ;; fill, as in each round
-    (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (local.get $bc))))
-    (local.set $ip (i32.add (local.get $ip) (i32.and (i32.wrap_i64 (i64.shr_u (i64.xor (local.get $bc) (i64.const 63)) (i64.const 3))) (i32.const 7))))
-    (local.set $bc (i64.or (local.get $bc) (i64.const 56)))
-    (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
+    ;; fill, and look up the first entry
+    (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (i64.extend_i32_u (local.get $bc)))))
+    (local.set $ip (i32.add (local.get $ip) (i32.shr_u (i32.xor (local.get $bc) (i32.const 63)) (i32.const 3))))
+    (local.set $bc (i32.or (local.get $bc) (i32.const 56)))
+    (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
     (block $leave
-    (block $nodist
+    (block $far
      (loop $round
       (br_if $leave (i32.gt_u (local.get $ip) (local.get $lastip)))
       (br_if $leave (i32.gt_u (local.get $wp) (local.get $lastwp)))
-      ;; Bits above the 56..63 that $bc says are left in $bb: they are the same
-      ;; input that the next load brings again.
-      (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (local.get $bc))))
-      (local.set $ip (i32.add (local.get $ip) (i32.and (i32.wrap_i64 (i64.shr_u (i64.xor (local.get $bc) (i64.const 63)) (i64.const 3))) (i32.const 7))))
-      (local.set $bc (i64.or (local.get $bc) (i64.const 56)))
-      (block $match
+      (block $rare
+        (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (i64.extend_i32_u (local.get $bc)))))
+        (local.set $ip (i32.add (local.get $ip) (i32.shr_u (i32.xor (local.get $bc) (i32.const 63)) (i32.const 3))))
+        (local.set $bc (i32.or (local.get $bc) (i32.const 56)))
+        ;; the bits before the entry stay in $was, for the extra bits
+        (local.set $n (i32.and (local.get $e) (i32.const 63)))
         (local.set $was (local.get $bb))
-        (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
-        (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
-        (if (i64.ne (i64.and (local.get $e) (i64.const LITERAL)) (i64.const 0))
-          (then
-            (i32.store16 align=1 (local.get $wp) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))))
-            (local.set $wp (i32.add (local.get $wp) (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 6)) (i32.const 3))))
-            (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
-            (local.set $was (local.get $bb))
-            (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
-            (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
-            (if (i64.ne (i64.and (local.get $e) (i64.const LITERAL)) (i64.const 0))
-              (then
-                (i32.store16 align=1 (local.get $wp) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))))
-                (local.set $wp (i32.add (local.get $wp) (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 6)) (i32.const 3))))
-                (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
-                (local.set $was (local.get $bb))
-                (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
-                (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
-                (if (i64.ne (i64.and (local.get $e) (i64.const LITERAL)) (i64.const 0))
-                  (then
-                    (i32.store16 align=1 (local.get $wp) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))))
-                    (local.set $wp (i32.add (local.get $wp) (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 6)) (i32.const 3))))
-                    (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
-                    (br $round)))))))
-        (br_if $match (i64.eqz (i64.and (local.get $e) (i64.const SPECIAL))))
-        (if (i64.eqz (i64.and (local.get $e) (i64.const END+INVALID)))
-          (then
-            ;; the second level
-            (local.set $e (i64.load32_u offset=LTAB (i32.shl (i32.add
-              (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xfff))
-              (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const LROOT+2))) (i32.sub (i32.shl (i32.const 1) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 28)))) (i32.const 1)))) (i32.const 2))))
-            (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
-            (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
-            (if (i64.ne (i64.and (local.get $e) (i64.const LITERAL)) (i64.const 0))
-              (then
-                (i32.store16 align=1 (local.get $wp) (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))))
-                (local.set $wp (i32.add (local.get $wp) (i32.and (i32.shr_u (i32.wrap_i64 (local.get $e)) (i32.const 6)) (i32.const 3))))
-                (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
-                (br $round)))
-            (br_if $match (i64.eqz (i64.and (local.get $e) (i64.const SPECIAL))))))
-        (local.set $rc (select (i32.const 1) (i32.const E_LCODE) (i64.eqz (i64.and (local.get $e) (i64.const INVALID)))))
-        (br $leave))
-      ;; $end: where the match ends
-      (local.set $end (i32.add (local.get $wp) (i32.wrap_i64 (i64.add
-        (i64.and (i64.shr_u (local.get $e) (i64.const 16)) (i64.const 0x1ff))
-        (i64.and (i64.shr_u (local.get $was) (i64.shr_u (local.get $e) (i64.const 8))) (i64.shr_u (local.get $e) (i64.const 25)))))))
-      ;; 28 bits for the distance, 11 to look up what follows it, and the 2 below
-      (if (i64.lt_u (i64.and (local.get $bc) (i64.const 63)) (i64.const 41))
+        (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+        (local.set $next (i32.load offset=LTAB (local.tee $then (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+        (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+        (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+        (local.set $src (select (local.get $at)
+          (i32.sub (i32.sub (local.get $wp) (i32.load offset=DBASE (local.get $slot)))
+                   (i32.and (i32.wrap_i64 (i64.shr_u (local.get $was) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=DBASE+4 (local.get $slot))))
+          (i32.and (local.get $e) (i32.const LITERAL))))
+        (br_if $rare (i32.gt_u (local.tee $len (i32.shr_u (local.get $e) (i32.const 24))) (i32.const 32)))
+        (br_if $far (i32.lt_u (i32.sub (local.get $src) (i32.const WB-WHIST-PLACE)) (i32.const WHIST)))   ;; I4
+        (local.set $at (local.get $then))
+        (local.set $e (local.get $next))
+        (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+        (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
+        (local.set $wp (i32.add (local.get $wp) (local.get $len)))
+        ;; a second one
+        (local.set $n (i32.and (local.get $e) (i32.const 63)))
+        (local.set $was (local.get $bb))
+        (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+        (local.set $next (i32.load offset=LTAB (local.tee $then (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+        (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+        (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+        (local.set $src (select (local.get $at)
+          (i32.sub (i32.sub (local.get $wp) (i32.load offset=DBASE (local.get $slot)))
+                   (i32.and (i32.wrap_i64 (i64.shr_u (local.get $was) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=DBASE+4 (local.get $slot))))
+          (i32.and (local.get $e) (i32.const LITERAL))))
+        (br_if $rare (i32.gt_u (local.tee $len (i32.shr_u (local.get $e) (i32.const 24))) (i32.const 32)))
+        (br_if $far (i32.lt_u (i32.sub (local.get $src) (i32.const WB-WHIST-PLACE)) (i32.const WHIST)))   ;; I4
+        (local.set $at (local.get $then))
+        (local.set $e (local.get $next))
+        (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+        (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
+        (local.set $wp (i32.add (local.get $wp) (local.get $len)))
+        ;; and both again. $lastwp has room for that.
+        (br_if $round (i32.gt_u (local.get $ip) (local.get $lastip)))
+        (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (i64.extend_i32_u (local.get $bc)))))
+        (local.set $ip (i32.add (local.get $ip) (i32.shr_u (i32.xor (local.get $bc) (i32.const 63)) (i32.const 3))))
+        (local.set $bc (i32.or (local.get $bc) (i32.const 56)))
+        (local.set $n (i32.and (local.get $e) (i32.const 63)))
+        (local.set $was (local.get $bb))
+        (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+        (local.set $next (i32.load offset=LTAB (local.tee $then (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+        (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+        (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+        (local.set $src (select (local.get $at)
+          (i32.sub (i32.sub (local.get $wp) (i32.load offset=DBASE (local.get $slot)))
+                   (i32.and (i32.wrap_i64 (i64.shr_u (local.get $was) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=DBASE+4 (local.get $slot))))
+          (i32.and (local.get $e) (i32.const LITERAL))))
+        (br_if $rare (i32.gt_u (local.tee $len (i32.shr_u (local.get $e) (i32.const 24))) (i32.const 32)))
+        (br_if $far (i32.lt_u (i32.sub (local.get $src) (i32.const WB-WHIST-PLACE)) (i32.const WHIST)))   ;; I4
+        (local.set $at (local.get $then))
+        (local.set $e (local.get $next))
+        (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+        (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
+        (local.set $wp (i32.add (local.get $wp) (local.get $len)))
+        ;;
+        (local.set $n (i32.and (local.get $e) (i32.const 63)))
+        (local.set $was (local.get $bb))
+        (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+        (local.set $next (i32.load offset=LTAB (local.tee $then (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+        (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+        (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+        (local.set $src (select (local.get $at)
+          (i32.sub (i32.sub (local.get $wp) (i32.load offset=DBASE (local.get $slot)))
+                   (i32.and (i32.wrap_i64 (i64.shr_u (local.get $was) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=DBASE+4 (local.get $slot))))
+          (i32.and (local.get $e) (i32.const LITERAL))))
+        (br_if $rare (i32.gt_u (local.tee $len (i32.shr_u (local.get $e) (i32.const 24))) (i32.const 32)))
+        (br_if $far (i32.lt_u (i32.sub (local.get $src) (i32.const WB-WHIST-PLACE)) (i32.const WHIST)))   ;; I4
+        (local.set $at (local.get $then))
+        (local.set $e (local.get $next))
+        (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+        (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
+        (local.set $wp (i32.add (local.get $wp) (local.get $len)))
+        (br $round))
+
+      (if (i32.lt_u (local.get $e) (i32.const LENGTH))
+        (then ;; a match of 33 bytes or more; $join has seen to it that its distance is at least 16
+          (br_if $far (i32.lt_u (local.get $src) (i32.const WB-PLACE)))   ;; I4
+          (local.set $end (i32.add (local.get $wp) (local.get $len)))
+          (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+          (loop $chunk
+            (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+            (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
+            (local.set $src (i32.add (local.get $src) (i32.const 32)))
+            (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 32))) (local.get $end))))
+          (local.set $wp (local.get $end))
+          (br $round)))
+      (if (i32.ge_u (local.get $e) (i32.const ELSEWHERE))
+        (then
+          (if (i32.lt_u (local.get $e) (i32.const END))
+            (then ;; the second level
+              (local.set $e (i32.load offset=LTAB (i32.shl (i32.add
+                (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 0x1fff))
+                (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const LROOT+2)))
+                         (i32.sub (i32.shl (i32.const 1) (i32.and (i32.shr_u (local.get $e) (i32.const 21)) (i32.const 7))) (i32.const 1)))) (i32.const 2))))
+              (local.set $n (i32.and (local.get $e) (i32.const 63)))
+              (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+              (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+              (if (i32.and (local.get $e) (i32.const LITERAL))
+                (then
+                  (i32.store8 (local.get $wp) (i32.shr_u (local.get $e) (i32.const 8)))
+                  (local.set $wp (i32.add (local.get $wp) (i32.const 1)))
+                  (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
+                  (br $round)))))
+          (if (i32.ge_u (local.get $e) (i32.const END))
+            (then
+              (local.set $rc (select (i32.const 1) (i32.const E_LCODE) (i32.lt_u (local.get $e) (i32.const INVALID))))
+              (br $leave)))))
+      ;; A length alone. $end: where the match ends
+      (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+      (local.set $end (i32.add (i32.add (local.get $wp) (i32.load offset=LBASE (local.get $slot)))
+        (i32.and (i32.wrap_i64 (i64.shr_u (local.get $was) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=LBASE+4 (local.get $slot)))))
+      ;; 28 bits for the distance, 12 to look up what follows it, and the 2 below
+      (if (i32.lt_u (local.get $bc) (i32.const 42))
         (then
           (if (i32.gt_u (local.get $ip) (local.get $lastip))
             (then ;; undo the length, for the careful path to do again
               (local.set $bb (local.get $was))
-              (local.set $bc (i64.add (local.get $bc) (local.get $e)))
+              (local.set $bc (i32.add (local.get $bc) (local.get $n)))
               (br $leave)))
-          (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (local.get $bc))))
-          (local.set $ip (i32.add (local.get $ip) (i32.and (i32.wrap_i64 (i64.shr_u (i64.xor (local.get $bc) (i64.const 63)) (i64.const 3))) (i32.const 7))))
-          (local.set $bc (i64.or (local.get $bc) (i64.const 56)))))
-      (local.set $e (i64.load offset=DTAB (i32.and (i32.shl (i32.wrap_i64 (local.get $bb)) (i32.const 1)) (i32.const 2040))))
-      (if (i64.ne (i64.and (local.get $e) (i64.const SPECIAL)) (i64.const 0))
+          (local.set $bb (i64.or (local.get $bb) (i64.shl (i64.load align=1 (local.get $ip)) (i64.extend_i32_u (local.get $bc)))))
+          (local.set $ip (i32.add (local.get $ip) (i32.shr_u (i32.xor (local.get $bc) (i32.const 63)) (i32.const 3))))
+          (local.set $bc (i32.or (local.get $bc) (i32.const 56)))))
+      (local.set $e (i32.load offset=DTAB (i32.and (i32.wrap_i64 (local.get $bb)) (i32.const 1020))))
+      (if (i32.ge_u (local.get $e) (i32.const ELSEWHERE))
         (then
-          (br_if $nodist (i64.ne (i64.and (local.get $e) (i64.const INVALID)) (i64.const 0)))
+          (if (i32.ge_u (local.get $e) (i32.const INVALID)) (then (local.set $rc (i32.const E_DCODE)) (br $leave)))
           ;; the second level; it has no INVALID entries: only the fixed code has the symbols 30 and 31, and a code with a gap has one bit
-          (local.set $e (i64.load offset=DTAB (i32.shl (i32.add
-            (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xfff))
-            (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const DROOT+2))) (i32.sub (i32.shl (i32.const 1) (i32.wrap_i64 (i64.shr_u (i64.and (local.get $e) (i64.const 0xffffffff)) (i64.const 28)))) (i32.const 1)))) (i32.const 3))))))
-      (local.set $d (i32.add
-        (i32.and (i32.wrap_i64 (i64.shr_u (local.get $e) (i64.const 16))) (i32.const 0xffff))
-        (i32.wrap_i64 (i64.and (i64.shr_u (local.get $bb) (i64.shr_u (local.get $e) (i64.const 8))) (i64.shr_u (local.get $e) (i64.const 32))))))
-      (local.set $bb (i64.shr_u (local.get $bb) (local.get $e)))
-      (local.set $bc (i64.sub (local.get $bc) (local.get $e)))
-      (if (i32.gt_u (local.get $d) (i32.sub (local.get $wp) (i32.const WB)))   ;; I4
-        (then (local.set $rc (i32.const E_FAR)) (br $leave)))
-      ;; at least 11 bits are left, enough to look up the next code
-      (local.set $e (i64.load32_u offset=LTAB (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask))))
-      (local.set $src (i32.sub (local.get $wp) (local.get $d)))
+          (local.set $e (i32.load offset=DTAB (i32.shl (i32.add
+              (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 0x1fff))
+              (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.const DROOT+2)))
+                       (i32.sub (i32.shl (i32.const 1) (i32.and (i32.shr_u (local.get $e) (i32.const 21)) (i32.const 7))) (i32.const 1)))) (i32.const 2))))))
+      (local.set $slot (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255)))
+      (local.set $src (i32.sub (i32.sub (local.get $wp) (i32.load offset=DBASE (local.get $slot)))
+        (i32.and (i32.wrap_i64 (i64.shr_u (local.get $bb) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8))))) (i32.load offset=DBASE+4 (local.get $slot)))))
+      (br_if $far (i32.lt_u (local.get $src) (i32.const WB-PLACE)))   ;; I4
+      (local.set $n (i32.and (local.get $e) (i32.const 63)))
+      (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
+      (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
+      ;; at least 12 bits are left, enough to look up the next code
+      (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
       ;; Copy 32 bytes at a time. The last store may run up to 31 bytes past
       ;; $end; FASTOUT leaves room for that.
-      (if (i32.ge_u (local.get $d) (i32.const 16))
+      (if (i32.ge_u (local.tee $d (i32.sub (i32.sub (local.get $wp) (local.get $src)) (i32.const PLACE))) (i32.const 16))
         (then
           (loop $chunk
-            (v128.store align=1 (local.get $wp) (v128.load align=1 (local.get $src)))
-            (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=16 align=1 (local.get $src)))
+            (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
+            (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
             (local.set $src (i32.add (local.get $src) (i32.const 32)))
             (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 32))) (local.get $end)))))
         (else
           ;; The match overlaps its own output, so it repeats its first $d
           ;; bytes. Spread them over 16 bytes with PERM and advance by a
           ;; multiple of $d, to stay in phase.
-          (local.set $v (i8x16.swizzle (v128.load align=1 (local.get $src))
+          (local.set $v (i8x16.swizzle (v128.load offset=PLACE align=1 (local.get $src))
                                        (v128.load offset=PERM (i32.shl (local.get $d) (i32.const 4)))))
           (local.set $d (i32.load8_u offset=STEP (local.get $d)))
           (loop $chunk
@@ -878,14 +1071,14 @@
             (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (local.get $d))) (local.get $end))))))
       (local.set $wp (local.get $end))
       (br $round)))
-    (local.set $rc (i32.const E_DCODE)))
-    (global.set $bc (i32.sub (i32.and (i32.wrap_i64 (local.get $bc)) (i32.const 63)) (i32.const 2)))
+    (local.set $rc (i32.const E_FAR)))
+    (global.set $bc (i32.sub (local.get $bc) (i32.const 2)))
     (global.set $bb (call $low (i64.shr_u (local.get $bb) (i64.const 2)) (global.get $bc)))   ;; I3
     (global.set $ip (local.get $ip))
     (global.set $wp (local.get $wp))
     (local.get $rc))
 
-;; Read code lengths until there are $nall. $bb, $bc and $ip come and go in
+  ;; Read code lengths until there are $nall. $bb, $bc and $ip come and go in
   ;; the globals. Returns 0 at the end, a number of bits if it needs that many
   ;; to go on, or E_REPEAT.
   ;;
@@ -909,26 +1102,25 @@
           (local.set $bb (call $low (local.get $bb) (local.get $bc)))))
       ;; no code here is longer than the root, so no entry leads to another table
       (local.set $e (i32.load offset=CODES (i32.shl (i32.and (i32.wrap_i64 (local.get $bb)) (i32.const 127)) (i32.const 2))))
-      (local.set $n (i32.and (local.get $e) (i32.const 15)))
+      (local.set $n (i32.and (local.get $e) (i32.const 63)))
       (if (i32.lt_u (local.get $bc) (local.get $n))
         (then ;; if not even the code is there, the entry may be a wrong guess: ask for one bit
           (local.set $rc (select (local.get $n) (i32.add (local.get $bc) (i32.const 1))
             (i32.ge_u (i32.add (local.get $bc) (i32.const 2)) (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 63))))))
         (else
           ;; after the run
-          (local.set $to (i32.add (local.get $have) (i32.add (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 0x1ff))
-            (i32.and (i32.wrap_i64 (i64.shr_u (i64.shl (local.get $bb) (i64.const 2)) (i64.extend_i32_u (i32.shr_u (local.get $e) (i32.const 8)))))
-                     (i32.shr_u (local.get $e) (i32.const 25))))))
+          (local.set $to (i32.add (local.get $have) (i32.add (i32.and (i32.shr_u (local.get $e) (i32.const 19)) (i32.const 15))
+            (i32.and (call $from (local.get $bb) (local.get $e)) (i32.shr_u (local.get $e) (i32.const 23))))))
           (local.set $bb (i64.shr_u (local.get $bb) (i64.extend_i32_u (local.get $n))))
           (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
           ;; too many, or a copy of the last one when there is none
           (if (i32.or (i32.gt_u (local.get $to) (local.get $all))
-                      (i32.gt_u (i32.and (local.get $e) (i32.const SPECIAL)) (i32.shl (local.get $have) (i32.const 14))))
+                      (i32.gt_u (i32.and (local.get $e) (i32.const REPEAT)) (i32.shl (local.get $have) (i32.const 18))))
             (then (local.set $rc (i32.const E_REPEAT)))
             (else
               (local.set $v (i8x16.splat (select (i32.load8_u offset=LENS-1 (local.get $have))
-                                                 (i32.and (i32.shr_u (local.get $e) (i32.const 4)) (i32.const 15))
-                                                 (i32.and (local.get $e) (i32.const SPECIAL)))))
+                                                 (i32.and (i32.shr_u (local.get $e) (i32.const 14)) (i32.const 15))
+                                                 (i32.and (local.get $e) (i32.const REPEAT)))))
               (loop $more
                 (v128.store offset=LENS align=1 (local.get $have) (local.get $v))
                 (br_if $more (i32.lt_u (local.tee $have (i32.add (local.get $have) (i32.const 16))) (local.get $to))))
@@ -939,7 +1131,7 @@
     (global.set $have (local.get $have))
     (local.get $rc))
 
-    ;; One bounded piece of work: consumes at most $budget input bytes, writes
+  ;; One bounded piece of work: consumes at most $budget input bytes, writes
   ;; at most $budget output bytes (0 stands for 2^28), and returns DONE, NEED,
   ;; MORE or an error. The output is [$wp on entry, $wp on return), and stays
   ;; put until the next call.
@@ -956,7 +1148,7 @@
     (local $bb i64) (local $bc i32) (local $ip i32) (local $iend i32) (local $ip0 i32)
     (local $wp i32) (local $wp0 i32) (local $oend i32) (local $stop i32) (local $limit i32)
     (local $st i32) (local $need i32) (local $drop i32) (local $rc i32)
-    (local $e i32) (local $n i32) (local $x i32) (local $entry i64)
+    (local $e i32) (local $n i32) (local $x i32)
     (local $cost i32) (local $room i64)
 
     (local.set $wp (global.get $wp))
@@ -1015,7 +1207,7 @@
           (local.set $need (i32.const 0))
           (local.set $e (i32.wrap_i64 (local.get $bb)))   ;; the next 32 bits, for every state
 
-          (block $done (block $gsize (block $check (block $endblk (block $match (block $dist (block $symbol
+          (block $done (block $gsize (block $check (block $endblk (block $match (block $far (block $dist (block $symbol
           (block $lens (block $clens (block $counts (block $stored (block $slen
           (block $ghcrc (block $gtext (block $gextra (block $gxlen (block $gnext (block $gtime
           (block $block (block $ghead (block $zhead
@@ -1077,7 +1269,7 @@
             (if (i32.eqz (global.get $fixed))
               (then
                 (memory.copy (i32.const LTAB) (i32.const FLTAB) (i32.const 2048))
-                (memory.copy (i32.const DTAB) (i32.const FDTAB) (i32.const 2048))
+                (memory.copy (i32.const DTAB) (i32.const FDTAB) (i32.const 1024))
                 (global.set $lmask (i32.const 511))
                 (global.set $trial (i32.const 0))
                 (global.set $fixed (i32.const 1))))
@@ -1215,7 +1407,9 @@
           (br_if $fail (i32.eqz (i32.load8_u (i32.const LENS+256))))
           (local.set $rc (i32.const E_LENS))
           (global.set $fixed (i32.const 0))
-          (global.set $trial (i32.const TRIAL))
+          (global.set $trial (select (i32.const TRIAL) (i32.const LONGTRIAL)
+            (i32.and (i32.ge_u (i32.sub (local.get $iend) (local.get $ip)) (i32.const ENOUGH))
+                     (i64.ge_u (local.get $room) (i64.const LONGTRIAL)))))
           (local.set $x (call $build (i32.const LENS) (global.get $nlen) (i32.const LTAB) (i32.const LROOT) (i32.const LSYM)))
           (br_if $fail (i32.lt_s (local.get $x) (i32.const 0)))
           (global.set $lmask (local.get $x))
@@ -1247,7 +1441,8 @@
                   (then (global.set $trial (i32.sub (global.get $trial) (local.get $n))))
                   (else
                     (global.set $trial (i32.const 0))
-                    (if (call $pair) (then (local.set $cost (i32.add (local.get $cost) (i32.const 2*BLOCKCOST)))))))))
+                    (call $join (select (i32.const LWIDE) (i32.const LROOT) (i32.ge_u (i32.sub (local.get $iend) (local.get $ip)) (i32.const PLENTY))))
+                    (local.set $cost (i32.add (local.get $cost) (i32.const 2*BLOCKCOST)))))))
             (local.set $wp (global.get $wp))
             (if (i32.gt_u (local.get $wp) (local.get $limit))
               (then (local.set $wp (local.get $limit)) (local.set $rc (i32.const E_LIMIT))))
@@ -1257,39 +1452,39 @@
             (if (local.get $rc) (then (local.set $st (i32.const ST_ENDBLK))))
             (br $run)))
 
-          ;; careful path: one symbol, using only bits that are really there
-          (local.set $entry (call $decode (i32.const LTAB) (local.get $e) (local.get $bc)))
-          (if (i64.eqz (local.get $entry)) (then (local.set $need (i32.add (local.get $bc) (i32.const 1))) (br $run)))
-          (local.set $e (i32.wrap_i64 (local.get $entry)))
-          (local.set $rc (i32.const E_LCODE))
-          (br_if $fail (i32.eq (i32.and (local.get $e) (i32.const SPECIAL+INVALID)) (i32.const SPECIAL+INVALID)))
+          ;; careful path: one symbol, or a match, using only bits that are really there
+          (local.set $e (call $decode (i32.const LTAB) (local.get $e) (local.get $bc)))
+          (if (i32.eqz (local.get $e)) (then (local.set $need (i32.add (local.get $bc) (i32.const 1))) (br $run)))
           (local.set $n (i32.and (local.get $e) (i32.const 63)))
-          (if (i32.and (i32.gt_u (local.get $n) (local.get $bc)) (i32.eqz (i32.and (local.get $e) (i32.const LITERAL))))
-            (then (local.set $need (local.get $n)) (br $run)))
           (if (i32.and (local.get $e) (i32.const LITERAL))
             (then
               (br_if $full (i32.eq (local.get $wp) (local.get $stop)))
-              (i32.store8 (local.get $wp) (i32.shr_u (local.get $e) (i32.const 16)))
+              (i32.store8 (local.get $wp) (i32.shr_u (local.get $e) (i32.const 8)))
               (local.set $wp (i32.add (local.get $wp) (i32.const 1)))
-              ;; the entry may hold two literals: this is the first one's length
-              (local.set $n (i32.sub (i32.and (i32.shr_u (local.get $e) (i32.const 8)) (i32.const 63)) (i32.const 2))))
-            (else
-              (global.set $left (i32.add (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 0x1ff))
-                (i32.and (i32.wrap_i64 (i64.shr_u (i64.shl (local.get $bb) (i64.const 2)) (i64.shr_u (local.get $entry) (i64.const 8)))) (i32.shr_u (local.get $e) (i32.const 25)))))
-              (local.set $st (select (i32.const ST_ENDBLK) (i32.const ST_DIST) (i32.and (local.get $e) (i32.const SPECIAL))))))
-          (local.set $drop (local.get $n))
-          (br $run))
+              (local.set $drop (local.get $n))
+              (br $run)))
+          (local.set $rc (i32.const E_LCODE))
+          (br_if $fail (i32.ge_u (local.get $e) (i32.const INVALID)))
+          (if (i32.gt_u (local.get $n) (local.get $bc)) (then (local.set $need (local.get $n)) (br $run)))
+          (if (i32.ge_u (local.get $e) (i32.const LENGTH))
+            (then
+              (global.set $left (call $value (i32.const LBASE) (local.get $bb) (local.get $e)))
+              (local.set $st (select (i32.const ST_DIST) (i32.const ST_ENDBLK) (i32.lt_u (local.get $e) (i32.const END))))
+              (local.set $drop (local.get $n))
+              (br $run)))
+          (global.set $left (i32.shr_u (local.get $e) (i32.const 24)))
+          (br $far))
 
           ;; ---- $dist: the distance that follows a length ----
-          (local.set $entry (call $decode (i32.const DTAB) (local.get $e) (local.get $bc)))
-          (if (i64.eqz (local.get $entry)) (then (local.set $need (i32.add (local.get $bc) (i32.const 1))) (br $run)))
-          (local.set $e (i32.wrap_i64 (local.get $entry)))
+          (local.set $e (call $decode (i32.const DTAB) (local.get $e) (local.get $bc)))
+          (if (i32.eqz (local.get $e)) (then (local.set $need (i32.add (local.get $bc) (i32.const 1))) (br $run)))
           (local.set $rc (i32.const E_DCODE))
-          (br_if $fail (i32.and (local.get $e) (i32.const SPECIAL)))
+          (br_if $fail (i32.ge_u (local.get $e) (i32.const INVALID)))
           (local.set $n (i32.and (local.get $e) (i32.const 63)))
           (if (i32.gt_u (local.get $n) (local.get $bc)) (then (local.set $need (local.get $n)) (br $run)))
-          (global.set $dist (i32.add (i32.shr_u (local.get $e) (i32.const 16))
-            (i32.wrap_i64 (i64.and (i64.shr_u (i64.shl (local.get $bb) (i64.const 2)) (i64.shr_u (local.get $entry) (i64.const 8))) (i64.shr_u (local.get $entry) (i64.const 32))))))
+          )
+          ;; both ways here have the entry of a distance, and all its bits
+          (global.set $dist (i32.sub (call $value (i32.const DBASE) (local.get $bb) (local.get $e)) (i32.const PLACE)))
           (local.set $rc (i32.const E_FAR))
           (br_if $fail (i32.gt_u (global.get $dist) (i32.sub (local.get $wp) (i32.const WB))))   ;; I4
           (local.set $drop (local.get $n))

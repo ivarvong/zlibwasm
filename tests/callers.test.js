@@ -97,10 +97,11 @@ test('options are read once, and may call the library or throw', async () => {
 });
 
 test('when memory runs out the inflater goes back', async () => {
-  const { value } = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array');
+  const { value } = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array'), { allocUnsafeSlow } = Buffer, full = () => { throw new RangeError('Array buffer allocation failed'); };
   const made = await instances(() => {
-    globalThis.Uint8Array = class extends value { constructor(...args) { if (args[0] > 1000) throw new RangeError('Array buffer allocation failed'); super(...args); } };
-    try { for (let i = 0; i < 6; i++) for (const options of [{}, { expectedSize: large.length }]) assert.throws(() => inflateSync(stored, 'zlib', options), /allocation failed/); } finally { globalThis.Uint8Array = value; }
+    Buffer.allocUnsafeSlow = full;
+    globalThis.Uint8Array = class extends value { constructor(...args) { if (args[0] > 1000) full(); super(...args); } };
+    try { for (let i = 0; i < 6; i++) for (const options of [{}, { expectedSize: large.length }]) assert.throws(() => inflateSync(stored, 'zlib', options), /allocation failed/); } finally { globalThis.Uint8Array = value; Buffer.allocUnsafeSlow = allocUnsafeSlow; }
     same(inflateSync(stored, 'zlib').output, large);
   });
   assert.equal(made.length, 0);

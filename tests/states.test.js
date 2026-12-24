@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boundsChecked } from './bounds.js';
-import { Opened, calls, campaign, play, reaching, shrink, source } from './states.js';
-import { random } from './streams.js';
+import { Opened, calls, campaign, play, reaching, reachingJoined, shrink, source } from './states.js';
+import { random, reference } from './streams.js';
 
 const module = Opened.module(), rounds = (n) => (round) => round === n;
 
@@ -13,20 +13,40 @@ test('random calls fare the same on an inflater with a past', async () => { awai
 
 test('and no stream reads a byte that it has not written', async () => { await campaign(2, new Opened(boundsChecked().wasm), Opened.from(module), rounds(10)); });
 
-test('no match reaches back before its own stream', () => {
-  const used = Opened.from(module), { inflater } = used, r = random(3);
-  const inflate = (budget) => {
+/** Matches that start before their own stream, every way there is to take them: throws if one gets through. */
+function reachBack(used) {
+  const { inflater } = used, r = random(3);
+  const inflate = (data, budget) => {
+    inflater.reset();
+    inflater.push(data);
     used.spoil(0x53);
     inflater.start('raw');
     let state = 'more', output = '';
     try { while (state === 'more') { state = inflater.step(budget); output += Buffer.from(inflater.output).toString('hex'); } } catch (error) { state = error.message; output += Buffer.from(inflater.output).toString('hex'); }
     return [state, output];
   };
-  for (const made of [0, 1, 2, 15, 16, 31, 400]) for (const beyond of [1, 2, 16, 300, 32768 - made]) for (const more of [0, 9]) for (const budget of [65536, 1]) {
+  const refused = (data, plain, what) => { for (const budget of [65536, 1]) assert.deepEqual(inflate(data, budget), ['the stream is corrupt: distance reaches back before the start', plain.toString('hex')], what); };
+  for (const made of [0, 1, 2, 15, 16, 31, 400]) for (const beyond of [1, 2, 16, 300, 32768 - made]) for (const more of [0, 9]) {
     const plain = r.bytes(made);
-    inflater.reset();
-    inflater.push(reaching(plain, made + beyond, 1, more));
-    assert.deepEqual(inflate(budget), ['the stream is corrupt: distance reaches back before the start', plain.toString('hex')], `${made + beyond} back from ${made}`);
+    refused(reaching(plain, made + beyond, 1, more), plain, `${made + beyond} back from ${made}`);
+  }
+  // 257 and 273 stand for 3 and 35 bytes and share an entry with their distance, 285 does not
+  for (const symbol of [257, 273, 285]) for (let made = 300; made < 316; made++) {
+    const sound = reachingJoined(made, made, symbol), { output } = reference(sound, 'raw');
+    assert(output);
+    for (const budget of [65536, 1]) assert.deepEqual(inflate(sound, budget), ['done', output.toString('hex')], `all ${made} back`);
+    for (const beyond of [1, 2, 300]) refused(reachingJoined(made, made + beyond, symbol), output.subarray(0, made), `${symbol}: ${made + beyond} back from ${made}`);
+  }
+}
+
+test('no match reaches back before its own stream', () => reachBack(Opened.from(module)));
+
+test('and that would be noticed at each of the places that check it', () => {
+  const places = [...source.matchAll(/\(i32\.const (WHIST|WB-PLACE|WB)\)+   ;; I4/g)];
+  assert.equal(places.length, 7);
+  for (const { index, 0: text, 1: bound } of places) {
+    const planted = source.slice(0, index) + text.replace(bound, `${bound}-1`) + source.slice(index + text.length);
+    assert.throws(() => reachBack(Opened.from(Opened.module(planted))), assert.AssertionError, `nobody notices ${text} at ${index}`);
   }
 });
 
@@ -51,7 +71,7 @@ test('the comparison does find what start forgets, and what a match can reach', 
   assert(list.length < 4, found);
   assert.throws(() => play(list, Opened.from(forgets), Opened.from(forgets)));
   play(list, Opened.from(module), Opened.from(module));
-  assert.match(await find(plant('(i32.sub (local.get $wp) (i32.const WB)))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1)))   ;; I4'), 4), /output/); // in the fast loop
-  assert.match(await find(plant('(i32.sub (local.get $wp) (i32.const WB))))   ;; I4', '(i32.sub (local.get $wp) (i32.const WB-1))))   ;; I4'), 2), /output/); // on the careful path
+  const careful = '(i32.sub (local.get $wp) (i32.const WB))))   ;; I4';
+  assert.match(await find(plant(careful, careful.replace('WB', 'WB-1')), 2), /output/);
   assert.deepEqual(shrink(calls(random(1), 40).concat([['reset']], calls(random(2), 40)), (l) => l.some(([name]) => name === 'reset')), [['reset']]);
 });

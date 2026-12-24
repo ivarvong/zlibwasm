@@ -15,9 +15,11 @@ const r = random(9), c = constants(fs.readFileSync(new URL('../src/inflate.wat',
 const literals = enough(286, c.LROOT), distances = enough(30, c.DROOT);
 
 test('the regions do not overlap, and the tables hold the largest code there is', () => {
-  const regions = [['RES', 40], ['COUNT', 32], ['OFFS', 32], ['ORDER', 19], ['CSYM', 4 * 19], ['LSYM', 4 * 288], ['DSYM', 8 * 32], ['CRC', 8192], ['PERM', 256], ['CLENS', 19 + 7], ['STEP', 16], ['SORTED', 2 * 288],
-    ['CODES', 4 << 7], ['LTAB', 4 * literals.size], ['DTAB', 8 * distances.size], ['FLTAB', 4 << 9], ['FDTAB', 8 << c.DROOT], ['FOLD', c.FHIST + c.FCHUNK], ['LENS', 316 + 15], ['IN', c.IN_SIZE], ['WB', c.WHIST + c.OUTCAP]];
+  const regions = [['RES', 40], ['COUNT', 32], ['OFFS', 32], ['ORDER', 19], ['CSYM', 4 * 19], ['LSYM', 4 * 288], ['DSYM', 4 * 32], ['DBASE', 8 * 32], ['LBASE', 8 * 32], ['DSORTED', 2 * 32], ['NEAR', 17], ['CRC', 8192], ['PERM', 256], ['CLENS', 19 + 7], ['STEP', 16], ['SORTED', 2 * 288],
+    ['CODES', 4 << 7], ['LTAB', 4 * (c.LFIRST + literals.size - (1 << c.LROOT))], ['DTAB', 4 * distances.size], ['FLTAB', 4 << 9], ['FDTAB', 4 << c.DROOT], ['SECOND', 4 << 10], ['REST', 4 << c.DROOT], ['LENS', 316 + 15], ['IN', c.IN_SIZE], ['WB', c.WHIST + c.OUTCAP]];
   regions.forEach(([name, size], i) => assert(c[name] + size <= (regions[i + 1] ? c[regions[i + 1][0]] : c.WLIMIT), name));
+  assert.equal(c.LFIRST, 1 << c.LWIDE);
+  assert(c.FOLD >= c.SECOND && c.FOLD + c.FHIST + c.FCHUNK <= c.LENS); // this one shares its place with SECOND and REST
   assert(c.FHIST + 2 * c.FTAIL + 16 <= c.FHIST + c.FCHUNK);
   // the search agrees with what is known for zlib's own tables
   assert.equal(enough(30, 6).size, 592);
@@ -55,7 +57,7 @@ test('two literals in one entry: dense blocks, cut anywhere', () => {
   fresh.start('zlib');
   for (let at = 0; at < 2500; at += 100) { fresh.push(data.subarray(at, at + 100)); fresh.step(); }
   const table = new Uint32Array(fresh.memory.buffer, c.LTAB, 1 << c.LROOT);
-  assert(table.filter((e) => (e & (c.LITERAL | c.INVALID)) === (c.LITERAL | c.INVALID)).length > 1000);
+  assert(table.filter((e) => e & c.LITERAL && e >>> 24 === 2).length > 1000);
 });
 
 test('the numbers that the checksums rest on', () => {

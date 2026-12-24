@@ -1,6 +1,7 @@
 // inflateSync, gunzipSync, the checksums, and what they refuse.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { InflateError, Inflater, adler32, crc32, crc32Combine, gunzipStream, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
@@ -107,9 +108,10 @@ test('allocates for the output, not for the input or for what a header claims', 
 /** The sizes of the arrays that the library allocates in this call, and what it returns. */
 function allocations(run) {
   crc32(new Uint8Array(0)); // the first call of all makes an instance
-  const real = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array'), sizes = [];
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array'), { allocUnsafeSlow } = Buffer, sizes = [];
+  Buffer.allocUnsafeSlow = (size) => { sizes.push(size); return allocUnsafeSlow(size); };
   globalThis.Uint8Array = class extends real.value { constructor(...args) { super(...args); if (typeof args[0] === 'number') sizes.push(args[0]); } };
-  try { return { result: run(), sizes, all: sizes.reduce((a, b) => a + b, 0) }; } finally { Object.defineProperty(globalThis, 'Uint8Array', real); }
+  try { return { result: run(), sizes, all: sizes.reduce((a, b) => a + b, 0) }; } finally { Object.defineProperty(globalThis, 'Uint8Array', real); Buffer.allocUnsafeSlow = allocUnsafeSlow; }
 }
 
 test('one array if the size is known, and few if it is not', () => {
@@ -117,9 +119,10 @@ test('one array if the size is known, and few if it is not', () => {
   const claims = (claim, end = data.gzip.subarray(0, -4)) => { const size = Buffer.alloc(4); size.writeUInt32LE(claim); return Buffer.concat([end, size]); };
   assert.deepEqual(allocations(() => inflateSync(data.zlib, 'zlib', { expectedSize: n })).sizes, [n]);
   assert.deepEqual(allocations(() => gunzipSync(data.gzip)).sizes.filter((size) => size > 4), [n]); // from the size at its end, which takes 4
-  // not known: they grow, up to 1 MiB each, and are joined in the end
+  // not known: they grow, up to 1 MiB each, and are joined in the end. A call right after that uses the same ones.
   const { result, sizes, all } = allocations(() => inflateSync(data.zlib, 'zlib'));
   assert(big.equals(result.output) && sizes.length <= 16 && all <= 2 * n + 2 ** 20 && Math.max(...sizes.slice(0, -1)) <= 2 ** 20 && sizes.at(-1) === n, String(sizes));
+  assert.deepEqual(allocations(() => inflateSync(data.zlib, 'zlib')).sizes, [n]);
   // a claim is worth nothing if this input cannot make so much, or if that is more than allowed; and one of less costs little
   for (const [claim, options] of [[2 ** 32 - 1, { maxOutput: Infinity }], [2 ** 26, {}], [0, {}], [1000, {}]]) {
     const bad = allocations(() => assert.throws(() => gunzipSync(claims(claim), options), failsWith('CORRUPT')));
@@ -257,12 +260,99 @@ test('a view that no longer fits its buffer is an error, not empty input', async
 });
 
 test('a shared buffer that grows while a chunk is copied does not reach the window', () => {
-  const inflater = new Inflater(), { memory } = inflater, most = 65536 + 98304; // the input region and all that is behind it
+  const inflater = new Inflater(), { memory } = inflater, window = inflater.unread.byteOffset + 65536, most = memory.length - window + 65536; // the input region and all that is behind it
   const shared = new SharedArrayBuffer(65536, { maxByteLength: most }), chunk = new Uint8Array(shared); // as long as the buffer is
   inflater.start('raw');
-  const before = memory.slice(0x18000);
+  const before = memory.slice(window);
   // stands in for another thread that is just in time
   inflater.memory = /** @type {any} */ ({ set(/** @type {Uint8Array} */ data, /** @type {number} */ at) { shared.grow(most); new Uint8Array(shared).fill(1); memory.set(data, at); } });
   assert.equal(inflater.push(chunk), 65536);
-  same(memory.slice(0x18000), before);
+  same(memory.slice(window), before);
+});
+
+/** Runs `use` where new memory holds what was there before, on every engine. */
+function dirty(use) {
+  const { allocUnsafeSlow } = Buffer;
+  let made = 0;
+  Buffer.allocUnsafeSlow = (size) => { made++; return Buffer.from(new ArrayBuffer(size)).fill(0xaa); };
+  try { use(); } finally { Buffer.allocUnsafeSlow = allocUnsafeSlow; }
+  return made;
+}
+
+test('no byte of the output is one that nobody has written', () => {
+  // The output is as it should be only if each byte has been written. Those around the sizes of the blocks, and of the claims, are the ones to miss.
+  const made = dirty(() => {
+    for (const size of [65535, 65536, 65537, 131071, 131072, 131073, 262144, 524289, 2 ** 20 + 1, 2 ** 21, 3 * 2 ** 20 + 5]) {
+      const plain = Buffer.alloc(size, r.bytes(999)), zlibbed = zlib.deflateSync(plain), gzipped = zlib.gzipSync(plain), claim = (n) => { const file = Buffer.from(gzipped); file.writeUInt32LE(n, file.length - 4); return file; };
+      same(inflateSync(zlibbed, 'zlib').output, plain);
+      same(inflateSync(zlibbed, 'zlib', { expectedSize: size }).output, plain);
+      same(gunzipSync(gzipped), plain);
+      same(gunzipSync(Buffer.concat([gzipped, gzipped])), Buffer.concat([plain, plain])); // the claim is for half of it
+      same(gunzipSync(Buffer.concat([gzipped, zlib.gzipSync('x')])), Buffer.concat([plain, Buffer.from('x')])); // and here for a byte
+      for (const wrong of [size - 1, size + 1]) {
+        assert.throws(() => inflateSync(zlibbed, 'zlib', { expectedSize: wrong }), failsWith('SIZE_MISMATCH'));
+        assert.throws(() => gunzipSync(claim(wrong)), failsWith('CORRUPT'));
+      }
+    }
+  });
+  assert(made > 50);
+});
+
+/** The library as it is before its first call, and without anything it may have kept. @param {string} name @returns {Promise<typeof import('../lib/index.js')>} */
+async function anew(name) {
+  const library = await import(new URL(`../lib/zlibwasm.js?${name}`, import.meta.url).href);
+  library.provide(() => new WebAssembly.Module(fs.readFileSync(new URL('../lib/inflate.wasm', import.meta.url))));
+  return library;
+}
+
+test('blocks are kept for the next call, but not from the garbage collector, and are not needed', async () => {
+  const given = /** @type {any} */ (globalThis), { WeakRef: Real } = given, big = Buffer.alloc(3e6, r.bytes(999)), data = zlib.deflateSync(big), other = Buffer.alloc(2e6, r.bytes(999)), more = zlib.deflateSync(other);
+  same(inflateSync(data, 'zlib').output, big);
+  const first = inflateSync(data, 'zlib').output, second = inflateSync(more, 'zlib').output;
+  same(first, big); // it is not in the blocks
+  same(second, other);
+  // The first has the memory it is told to keep, the second has always just lost it, and in the third nothing can be kept, as in some Workers.
+  for (const [name, WeakRef, blocks] of /** @type {[string, any, number[]]} */ ([
+    ['kept', class { constructor(/** @type {any} */ it) { this.it = it; } deref() { return this.it; } }, [7, 0, 1]], ['lost', class { deref() {} }, [7, 6, 8]], ['none', undefined, [7, 6, 8]],
+  ])) {
+    const library = await anew(name), sizes = /** @type {number[]} */ ([]), { Uint8Array: Plain } = given;
+    given.WeakRef = WeakRef;
+    given.Uint8Array = new Proxy(Plain, { construct(target, args, self) { if (typeof args[0] === 'number') sizes.push(args[0]); return Reflect.construct(target, args, self); } });
+    const outputs = [], counts = [];
+    try {
+      for (const it of [data, more, zlib.deflateSync(Buffer.alloc(4e6))]) { const before = sizes.length; outputs.push(library.inflateSync(it, 'zlib').output); counts.push(sizes.length - before); }
+    } finally { given.WeakRef = Real; given.Uint8Array = Plain; }
+    same(outputs[0], big);
+    same(outputs[1], other);
+    same(outputs[2], Buffer.alloc(4e6));
+    if ('Bun' in globalThis) continue; // it does not ask for the Proxy
+    assert.deepEqual(counts, blocks, name);
+    // each as large as all before it, from 64 KiB to 1 MiB
+    assert.deepEqual(sizes.slice(0, 7), [16, 16, 17, 18, 19, 20, 20].map((n) => 2 ** n));
+  }
+});
+
+test('where there is no Buffer, or another one than that of Node, the output is the same', () => {
+  const plain = Buffer.alloc(3e5, r.bytes(999)), data = zlib.deflateSync(plain), given = /** @type {any} */ (globalThis), { Buffer: Real } = given;
+  for (const other of [undefined, {}, { allocUnsafeSlow: (/** @type {number} */ size) => new Uint8Array(new ArrayBuffer(size + 8), 8).fill(7) }]) { // the last one hands out a part of something larger
+    let sized, unsized;
+    given.Buffer = other;
+    try { sized = inflateSync(data, 'zlib', { expectedSize: 3e5 }).output; unsized = inflateSync(data, 'zlib').output; } finally { given.Buffer = Real; }
+    for (const output of [sized, unsized]) { same(output, plain); assert.equal(output.buffer.byteLength, 3e5); }
+  }
+});
+
+test('a Buffer that is not that of Node gets no special treatment', async () => {
+  class Other extends Uint8Array { static allocUnsafeSlow = Buffer.allocUnsafeSlow; subarray() { return assert.fail('subarray was called'); } }
+  const given = /** @type {any} */ (globalThis), { Buffer: Real, process: ours } = given, plain = r.bytes(1e5), data = new Other(zlib.deflateSync(Buffer.concat([plain, plain])));
+  let library;
+  for (const process of [undefined, { versions: {} }]) {
+    given.Buffer = Other;
+    given.process = process;
+    try { library = await anew(`other-${process}`); } finally { given.Buffer = Real; given.process = ours; }
+    same(library.inflateSync(data, 'zlib').output, Buffer.concat([plain, plain]));
+    same(library.gunzipSync(new Other(zlib.gzipSync(plain))), plain);
+    const inflater = new library.Inflater();
+    assert.equal(inflater.push(data), 65536);
+  }
 });

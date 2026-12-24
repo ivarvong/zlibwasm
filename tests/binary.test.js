@@ -52,6 +52,7 @@ const V1 = {
 };
 const V2 = {
   'v128.and': by(1, (a, b) => a & b), 'v128.or': by(1, (a, b) => a | b), 'v128.xor': by(1, (a, b) => a ^ b), 'i16x8.add': by(2, (a, b) => a + b), 'i32x4.add': by(4, (a, b) => a + b),
+  'i32x4.lt_u': by(4, (a, b) => a < b ? -1 : 0), 'i32x4.le_u': by(4, (a, b) => a <= b ? -1 : 0), 'i32x4.ge_u': by(4, (a, b) => a >= b ? -1 : 0),
   'i8x16.swizzle': (a, b) => vector(1, [...b].map((i) => a[i] ?? 0)),
   'i32x4.dot_i16x8_s': (a, b) => { const x = lanes(a, 2, true), y = lanes(b, 2, true); return vector(4, [0, 2, 4, 6].map((i) => x[i] * y[i] + x[i + 1] * y[i + 1])); },
 };
@@ -86,7 +87,11 @@ function expressions(r, locals) {
     f64: [(d) => { const [t, v] = make('i64', d); return [`(f64.convert_i64_u ${t})`, Number(v)]; }],
     v128: [
       (d) => { const [name, f] = r.pick(Object.entries(V1)), [a, x] = make('v128', d); return [`(${name} ${a})`, f(x)]; }, (d) => { const [name, f] = r.pick(Object.entries(V2)), [a, x] = make('v128', d), [b, y] = make('v128', d); return [`(${name} ${a} ${b})`, f(x, y)]; },
-      (d) => { const [t, v] = make('i32', d); return [`(i8x16.splat ${t})`, Buffer.alloc(16, Number(v & 255n))]; }, () => { const at = r(240); return [`(${place(at, 16, 'v128.load')})`, data.subarray(at, at + 16)]; },
+      (d) => { const [t, v] = make('i32', d); return [`(i8x16.splat ${t})`, Buffer.alloc(16, Number(v & 255n))]; },
+      (d) => { const [t, v] = make('i32', d); return [`(i32x4.splat ${t})`, vector(4, Array(4).fill(v))]; },
+      (d) => { const [a, x] = make('v128', d), [b, y] = make('i32', d); return [`(i32x4.shl ${a} ${b})`, by(4, (n) => BigInt(n) << (y & 31n))(x)]; },
+      (d) => { const [a, x] = make('v128', d), [b, y] = make('v128', d), [c, z] = make('v128', d); return [`(v128.bitselect ${a} ${b} ${c})`, Buffer.from(x.map((n, i) => (n & z[i]) | (y[i] & ~z[i])))]; },
+      () => { const at = r(240); return [`(${place(at, 16, 'v128.load')})`, data.subarray(at, at + 16)]; },
       (d) => { const [t, v] = make('v128', d); return [`(block (result v128) (${place(FREE, 16, 'v128.store')} ${t}) (${place(FREE, 16, 'v128.load')}))`, v]; },
     ],
   };
@@ -130,7 +135,7 @@ function randomModule(r, n, depth) {
 
 test('random expressions have the value that the specification gives them', () => {
   const r = random(5), used = new Set();
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 60; i++) {
     const { text, values } = randomModule(r, 30, 5), wasm = assemble(parse(text)), { exports } = new WebAssembly.Instance(new WebAssembly.Module(wasm));
     assert.deepEqual(disassemble(wasm), read(text));
     values.forEach((value, j) => {

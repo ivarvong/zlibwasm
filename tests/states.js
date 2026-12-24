@@ -14,7 +14,7 @@ import { crc32 } from 'node:zlib';
 import { Inflater } from '../lib/index.js';
 import { parse, assemble, expand, constants } from '../tools/wat.js';
 import { CONSTANT, boundsChecked, open } from './bounds.js';
-import { Bits, random, randomCase, reference } from './streams.js';
+import { Bits, DISTANCES, LENGTHS, dynamicHeader, random, randomCase, reference } from './streams.js';
 
 export const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8');
 const c = constants(source);
@@ -67,8 +67,10 @@ export class Opened {
     const live = [[ip.value, iend.value - ip.value], [Math.max(c.WB, wp.value - c.WHIST), Math.min(wp.value - c.WB, c.WHIST)], [this.inflater.outputStart, this.inflater.output.length]];
     if (at === c.ST_CLENS) live.push([c.CLENS, 19]);
     if (at === c.ST_LENS) live.push([c.CODES, 512]);
-    if (at === c.ST_LENS || trial.value) live.push([c.LENS, 316]);
-    if (at >= c.ST_SYMBOL && at <= c.ST_MATCH || fixed.value) live.push([c.LTAB, c.FLTAB - c.LTAB]);
+    const inside = at >= c.ST_SYMBOL && at <= c.ST_MATCH;
+    if (at === c.ST_LENS || inside) live.push([c.LENS, 316]); // the careful path looks up there how long the first of two literals is
+    if (trial.value) live.push([c.SORTED, 576]);
+    if (inside || fixed.value) live.push([c.LTAB, c.FLTAB - c.LTAB]);
     this.#fill(byte, c.COUNT, c.WLIMIT, [...CONSTANT, ...live]);
   }
 }
@@ -82,6 +84,17 @@ export function reaching(plain, distance, matches = 1, more = 0) {
   while (base + 2 ** extra <= distance) { base += 2 ** extra; extra = Math.max(0, (++symbol >> 1) - 1); }
   while (matches--) bits.code([0xc5, 8]).code([symbol, 5]).put(distance - base, extra);
   return Buffer.concat([bits.code([0, 7]).done(), Buffer.alloc(more)]);
+}
+/** The same with a code of the block's own, and so much of it that lengths and distances share entries: `made` literals, one match, 2500 more. */
+export function reachingJoined(made, distance, symbol) {
+  const bits = new Bits(), lengths = Array(286).fill(0), [far, base, extra] = DISTANCES.map((d, i) => [i, ...d]).findLast(([, from]) => from <= distance);
+  for (const used of [97, 98, 99, 100, 256, 257, 273, 285]) lengths[used] = 3;
+  const [literal, back] = dynamicHeader(bits, 1, lengths, Array.from({ length: 30 }, (_, i) => (i < 2 ? 4 : 5)));
+  const some = (n, step) => { for (let i = 0; i < n; i++) bits.code(literal[97 + ((i * step) >> 3) % 4]); };
+  some(made, 5);
+  bits.code(literal[symbol]).put(0, LENGTHS[symbol - 257][1]).code(back[far]).put(distance - base, extra);
+  some(2500, 7);
+  return bits.code(literal[256]).done();
 }
 /** One match too far for its stream, or many as far as a match can go. */
 function randomReach(r) {

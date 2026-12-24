@@ -2,12 +2,12 @@
 
 zlibwasm decompresses zlib, gzip and raw deflate data in JavaScript, including when it sits inside something else, like a git pack, a PDF or your own log format. It tells you exactly where each compressed stream ends and hands back the bytes after it. The built-in `DecompressionStream` never gives you those bytes: it reports an error or drops them.
 
-It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.1 to 1.7 times as fast](#speed) as Node's own zlib, in 7,267 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
+It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.8 to 2.5 times as fast](#speed) as Node's own zlib, in 8,788 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
 
 In detail:
 
 - **The exact end of a stream.** A zlib stream does not say how long it is, and in a git pack, a PDF or your own log format something else follows it. You get the number of bytes it took up, and the rest back untouched, however the input was cut.
-- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 64 KiB. That takes 0.1 to 0.2 ms, and [0.5 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
+- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 56 KiB. That takes about 0.1 ms, and up to [0.5 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
 - **Fixed memory.** 192 KiB per inflater, whatever the stream. The memory cannot grow, and the streams make output only when somebody reads it.
 - **Limits that hold.** `maxOutput` stops a decompression bomb before the first byte too many; `expectedSize` holds a stream to the size its header claims.
 
@@ -110,7 +110,7 @@ A bad stream throws an `InflateError`, and its `code` says what you can do about
 | `SIZE_MISMATCH` | Not the output size you expected. |
 | `TRAILING_DATA` | Input after the end, where none belongs. |
 
-`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
+`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. The memory for the first of the two copies is kept for the next call, until the garbage collector takes it. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
 
 A wrong argument, an unknown option included, is a `TypeError` or a `RangeError`, never a guess.
 
@@ -139,30 +139,30 @@ Instances reserve address space, as all WebAssembly memories do. Node gave out b
 
 ## Speed
 
-Node 24.24.0, 2.1 GHz Xeon, MiB of output per second, zlib level 6:
+Node 24.24.0, 2.3 GHz Xeon, MiB of output per second, zlib level 6:
 
 | | `inflateSync` | size given | `Inflater` | Node | Node, size given |
 |---|--:|--:|--:|--:|--:|
-| machine code | 335 | 361 | 375 | 245 | 297 |
-| machine code, gzip | 323 | 331 | 407 | 239 | 300 |
-| JSON lines | 624 | 717 | 887 | 425 | 615 |
-| text | 609 | 715 | 916 | 364 | 531 |
-| text, Huffman codes only | 321 | 359 | 395 | 207 | 217 |
-| noise | 1,651 | 2,631 | 5,248 | 2,056 | 3,256 |
-| zeros | 1,319 | 2,030 | 6,293 | 1,412 | 1,687 |
-| *streams of 40 to 1,040 bytes, thousands per second* | 180 | 201 | 238 | 89 | 126 |
+| machine code | 677 | 772 | 852 | 363 | 437 |
+| machine code, gzip | 662 | 705 | 850 | 341 | 387 |
+| JSON lines | 1,423 | 1,789 | 2,367 | 621 | 872 |
+| text | 1,323 | 1,669 | 2,075 | 527 | 751 |
+| text, Huffman codes only | 483 | 553 | 589 | 259 | 274 |
+| noise | 2,602 | 3,875 | 7,472 | 2,705 | 4,338 |
+| zeros | 1,882 | 2,879 | 8,063 | 1,704 | 2,492 |
+| *streams of 40 to 1,040 bytes, thousands per second* | 277 | 292 | 331 | 102 | 185 |
 
 *Size given* means `expectedSize`, which saves a copy; for Node it means one output buffer of the right size, through `chunkSize`. *`Inflater`* looks at the output and copies nothing.
 
-On code, JSON and text this library is 1.1 to 1.7 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
+On code, JSON and text this library is 1.8 to 2.5 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
 
-The longest single step was 0.1 ms for text and 0.2 ms for machine code. For streams made to be slow it was up to 0.5 ms.
+The longest single step was about 0.1 ms or less for text and machine code. For streams made to be slow it was up to 0.5 ms.
 
 All of it comes from `node bench/bench.js`; the output for both versions of Node is in [bench/results.txt](bench/results.txt). `node bench/compare.js ../other-checkout` tells whether a change made it faster, and `node bench/profile.js` writes CPU and heap profiles and a trace of every step.
 
 ## How it is made
 
-`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 389 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
+`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 390 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
 
 ```sh
 node build.js            # src/inflate.wat -> lib/

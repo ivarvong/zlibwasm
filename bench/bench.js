@@ -72,9 +72,9 @@ const hostile = {
   'machine code': zlib.deflateRawSync(executable().subarray(0, MiB)),
   'empty blocks, fixed code': fill(new Bits(), (bits) => bits.put(0, 1).put(1, 2).put(0, 7)),
   'empty blocks, full tables': fill(new Bits(), emptyBlock),
-  'blocks that just pay for pairs': (() => { // each a bit longer than TRIAL in src/inflate.wat
+  'blocks that just pay for $join': (() => { // each a bit longer than TRIAL in src/inflate.wat
     const short = Array.from({ length: 286 }, (_, i) => (i < 2 ? 2 : i < 4 ? 3 : i < 260 ? 10 : 0));
-    return fill(new Bits(), (bits) => { const [literal] = dynamicHeader(bits, 0, short, Array(30).fill(0)); for (let i = 0; i < 2100; i++) bits.code(literal[r(4)]); bits.code(literal[256]); });
+    return fill(new Bits(), (bits) => { const [literal] = dynamicHeader(bits, 0, short, Array(30).fill(0)); for (let i = 0; i < 150; i++) bits.code(literal[r(4)]); bits.code(literal[256]); });
   })(),
   'codes of 5 and 12 bits': slowCodes(new Bits()),
   'full tables, then such codes': (() => { const bits = new Bits(); for (let i = 0; i < 54; i++) emptyBlock(bits); return slowCodes(bits); })(),

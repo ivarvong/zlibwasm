@@ -14,20 +14,24 @@ import { Inflater } from '../lib/index.js';
 const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8');
 const c = constants(source);
 
-const RES = [c.RES, 40], COUNT = [c.COUNT, 32], OFFS = [c.OFFS, 32], ORDER = [c.ORDER, 19], CSYM = [c.CSYM, 76], LSYM = [c.LSYM, 1152], DSYM = [c.DSYM, 256];
+const RES = [c.RES, 40], COUNT = [c.COUNT, 32], OFFS = [c.OFFS, 32], ORDER = [c.ORDER, 19], CSYM = [c.CSYM, 76], LSYM = [c.LSYM, 1152], DSYM = [c.DSYM, 128];
+const DBASE = [c.DBASE, 256], LBASE = [c.LBASE, 256], NEAR = [c.NEAR, 17], DSORTED = [c.DSORTED, 64], SECOND = [c.SECOND, 4096], REST = [c.REST, 1024];
+const SLOTS = [c.DBASE, 255 + 8]; // what a literal's second byte can point to, instead of a distance symbol
 const CLENS = [c.CLENS, 32], STEP = [c.STEP, 16], CRC = [c.CRC, 8192], PERM = [c.PERM, 256], SORTED = [c.SORTED, 576], FOLD = [c.FOLD, c.FHIST + c.FCHUNK];
-const CODES = [c.CODES, 4 << 7], LTAB = [c.LTAB, 4 * 2342], DTAB = [c.DTAB, 8 * 402], FLTAB = [c.FLTAB, 4 << 9], FDTAB = [c.FDTAB, 8 << 8], TABLES = [CODES, LTAB, DTAB, FLTAB, FDTAB];
+const CODES = [c.CODES, 4 << 7], LTAB = [c.LTAB, 4 * 4388], DTAB = [c.DTAB, 4 * 402], FLTAB = [c.FLTAB, 4 << 9], FDTAB = [c.FDTAB, 4 << 8], TABLES = [CODES, LTAB, DTAB, FLTAB, FDTAB];
+const FIRST = [c.LTAB, 4 * c.LFIRST], LITERALS = [c.LTAB, 4 * c.LFIRST + 32]; // $fast takes 32 bytes from there, of which one or two count
 const LENS = [c.LENS, 316 + 15]; // the last run may store 15 bytes too many
 const IN = [c.IN, c.IN_SIZE], WB = [c.WB, c.WLIMIT - c.WB];
 
 /** Written when the instance is made, and never again. */
-export const CONSTANT = [ORDER, CSYM, LSYM, DSYM, CRC, PERM, STEP, FLTAB, FDTAB];
+export const CONSTANT = [ORDER, CSYM, LSYM, DSYM, DBASE, LBASE, NEAR, CRC, PERM, STEP, FLTAB, FDTAB];
 /** Loads that are wider than what they are for, and the bytes that must be there. The rest may be older than the stream; tests/states.js shows that it makes no difference. */
 const NEEDS = {
   'build i64.load': 1,  // eight code lengths, to see whether all are zero
   'build v128.load': 4, // to double a table that is smaller than this
-  'decode i64.load': 4, // entries of the literals have only four bytes
-  'fast v128.load': 1,  // what a match closer than 16 bytes repeats
+  'join v128.load': 4,  // the same
+  'fast v128.load': (at) => at >= c.WB ? 1 : 0, // a match closer than 16 bytes, and what is behind a literal
+  'fast i32.load': (at) => at >= c.DBASE && at < c.DBASE + 263 ? 0 : 4, // literals point anywhere there
 };
 
 /** Per function, or function and instruction: the regions it may read, and those it may write. */
@@ -39,21 +43,22 @@ const POLICY = {
   crctab: [[CRC, FOLD, IN, WB], []],
   crcbyte: [[CRC], []],
   adler32: [[IN, WB], []],
-  build: [[LENS, CLENS, COUNT, OFFS, SORTED, ...TABLES], [COUNT, OFFS, SORTED, ...TABLES]],
+  build: [[LENS, CLENS, CSYM, LSYM, DSYM, COUNT, OFFS, SORTED, DSORTED, ...TABLES], [COUNT, OFFS, SORTED, DSORTED, ...TABLES]],
   put: [[CSYM, LSYM, DSYM], TABLES],
-  pair: [[LENS, COUNT, LTAB], [COUNT, LTAB]],
-  decode: [[LTAB, DTAB], []],
-  init: [[CRC], [CRC, CSYM, LSYM, DSYM, PERM, STEP, LENS]],
+  join: [[LENS, SORTED, FIRST, DTAB, LBASE, NEAR, SECOND, REST], [FIRST, SECOND, REST]],
+  decode: [[LTAB, DTAB, LENS], []],
+  value: [[LBASE, DBASE], []],
+  init: [[CRC], [CRC, CSYM, LSYM, DSYM, DBASE, LBASE, PERM, STEP, LENS]],
   // the functions below do several things, so here the instruction says which one it is at
   'lengths i64.load': [[IN], []],   // refill
   'lengths i32.load': [[CODES], []],
   'lengths i32.load8_u': [[[c.LENS - 1, 316]], []], // the length before; for the first one nothing looks at it
   'lengths v128.store': [[], [LENS]],
-  'fast i64.load': [[IN, DTAB], []],
-  'fast i64.load32_u': [[LTAB], []],
+  'fast i64.load': [[IN], []],
+  'fast i32.load': [[LTAB, DTAB, LBASE, SLOTS], []],
   'fast i32.load8_u': [[STEP], []],
-  'fast i32.store16': [[], [WB]],
-  'fast v128.load': [[WB, PERM], []], // a match comes from the output, not the input
+  'fast i32.store8': [[], [WB]],
+  'fast v128.load': [[WB, LITERALS, PERM], []], // from the output or the table, not the input
   'fast v128.store': [[], [WB]],
   'step i64.load': [[IN], []],
   'step i64.load8_u': [[IN], []],
@@ -110,7 +115,7 @@ export function boundsChecked(policy = POLICY) {
     const ok = rules[which][write].some(([start, length]) => at >= start && at + size <= start + length);
     const unwritten = !write && ok && at + size > c.IN && at < c.IN_END && at + size > exports?.iend.value;
     if (!ok || unwritten) throw new RangeError(`$${places[which]} ${write ? 'writes' : 'reads'} ${size} bytes at 0x${at.toString(16)}`);
-    const end = at + (write ? size : Math.min(size, needs[which]));
+    const end = at + (write ? size : Math.min(size, typeof needs[which] === 'function' ? needs[which](at) : needs[which]));
     if (write) for (let i = at; i < end; i++) written[i] = 1;
     else for (let i = at; i < end; i++) if (written[i] === 0) throw new RangeError(`$${places[which]} reads the byte at 0x${i.toString(16)}, which this stream has not written`);
   };

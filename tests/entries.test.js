@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { Inflater } from '../lib/index.js';
 import { constants } from '../tools/wat.js';
 import { check } from './check.js';
+import { Opened } from './states.js';
 import { Bits, DISTANCES, LENGTHS, canonical, dynamicHeader, random, tree } from './streams.js';
 
 const r = random(9), c = constants(fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'));
@@ -24,59 +25,78 @@ function decoded(lengths) {
 /** The lengths of a complete code of up to 15 bits with these, and as few others as possible: one for each bit of what is left. */
 const complete = (...some) => { const rest = some.reduce((left, l) => left - 2 ** (15 - l), 2 ** 15); return [...Array.from({ length: 15 }, (_, bit) => (rest >> bit) & 1 ? [15 - bit] : []).flat(), ...some]; };
 
-// First a second level with room for 256 codes of one length. Then literals that take up 5/16 and 9/32 of the
-// table, so that a pair of them takes up 9.8 % and 7.9 %, on both sides of PAIRSHARE. The rest is not literals.
-const GIVEN = [complete(13, ...Array(256).fill(14), ...Array(12).fill(15)), [1, 3, 5, 5, ...Array(5).fill(4)], [1, 3, 4, 5, ...Array(9).fill(5)]];
+const GIVEN = [
+  complete(13, ...Array(256).fill(14), ...Array(12).fill(15)), // a second level with room for 256 codes of one length
+  complete(1, ...Array(100).fill(10), ...Array(150).fill(11)), // with 12 bits, one bit leaves room for 11, but only literals of up to 10 go second
+];
 
-test('each entry of the tables says what the code says, and entries are paired exactly when enough of them would be', () => {
-  const inflater = new Inflater(), u32 = new Uint32Array(inflater.memory.buffer), seen = { paired: 0, single: 0 };
-  const extra = (value, bits) => [value, bits, 2 ** bits - 1]; // base, how many extra bits, and their mask
-  /** where the decoder finds the entry for these bits, by way of the first level if need be */
-  const find = (at, words, root, mask, bits) => {
-    const e = u32[at / 4 + (bits & mask) * words];
-    return at / 4 + words * ((e & (c.SPECIAL | c.END | c.INVALID)) !== c.SPECIAL ? bits & mask : ((e >>> 16) & 0xfff) + ((bits >>> root) & ((1 << (e >>> 28)) - 1)));
+test('each entry of the tables says what the code says, and two symbols are in one entry exactly where its index settles both', () => {
+  const opened = Opened.from(Opened.module()), { inflater, globals } = opened, u32 = new Uint32Array(inflater.memory.buffer);
+  const seen = { plain: 0, [c.LROOT]: 0, [c.LWIDE]: 0, pairs: 0, whole: 0, extra: 0, near: 0 }; // so that nothing below is tested on nothing
+  /** the entry that the decoder finds for these bits, by way of the first level if need be */
+  const find = (at, root, mask, bits) => {
+    const e = u32[at / 4 + (bits & mask)];
+    return e >>> 24 !== c.ELSEWHERE >>> 24 ? e : u32[at / 4 + ((e >>> 8) & 0x1fff) + ((bits >>> root) & ((1 << (e >>> 21 & 7)) - 1))];
   };
-  for (let i = 0; i < 50; i++) {
-    // any code, or a few short codes and many of one length; if the short ones are not for literals there are few pairs,
-    // and if one is for the first or the last literal it counts like any other
-    const short = r(4), many = 2 ** r(8), lit = Array(286).fill(0), dist = Array(30).fill(0);
-    const code = GIVEN[i] ?? (i % 2 ? tree(r, r.pick([1, 2, 4, 10, 30, 150, 286]), 15) : [...Array.from({ length: short }, (_, l) => l + 1), ...Array(many).fill(Math.max(1, short + Math.log2(many)))]);
-    const symbols = [...new Set([...(code.length === 1 ? [256] : GIVEN[i] ? [256, 257, 258, 259] : r.pick([[256], [256, 257, 285], [255, 256], [0, 256]])), ...r.sample([...Array(256).keys()], 256), ...r.sample([...lit.keys()], 286)])], spread = r.sample([...dist.keys()], 1 + r(30));
+  const kind = (n) => (n & 0xff000000) >>> 0;
+  for (let i = 0; i < 90; i++) {
+    // Any code; or a few short codes and many of one length, for any symbols; or short codes for lengths and near distances.
+    const short = r(4), many = 2 ** r(8), lit = Array(286).fill(0), dist = Array(30).fill(0), matches = i % 3 === 2;
+    const code = GIVEN[i] ?? (i % 3 ? tree(r, r.pick([2, 4, 10, 30, 150, 286]), 15) : [...Array.from({ length: short }, (_, l) => l + 1), ...Array(many).fill(Math.max(1, short + Math.log2(many)))]).sort((a, b) => matches ? a - b : 0);
+    const first = matches ? r.sample(LENGTHS.map((_, n) => 257 + n), 8) : [];
+    const symbols = [...new Set([...first, ...(code.length === 1 ? [256] : GIVEN[i] ? [256, 257, 258, 259] : r.pick([[256], [256, 257, 285], [255, 256], [0, 256]])), ...r.sample([...Array(256).keys()], 256), ...r.sample([...lit.keys()], 286)])];
+    if (code.length < 10 && matches) symbols.unshift(256, 1);
+    const spread = matches ? [...new Set([...r.sample([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 5), ...r.sample([...dist.keys()], 1 + r(20))])] : r.sample([...dist.keys()], 1 + r(30));
     code.forEach((l, j) => { lit[symbols[j]] = l; });
+    if (!lit[256]) continue;
     tree(r, spread.length, 15).forEach((l, j) => { dist[spread[j]] = l; });
-    const bits = new Bits(), [literal] = dynamicHeader(bits, 1, lit, dist), literals = [...Array(256).keys()].filter((s) => lit[s]), long = (i in GIVEN || r(4) > 0) && literals.length > 0;
-    for (let k = 0; long && k < 2 * c.TRIAL; k++) bits.code(literal[r.pick(literals)]);
-    const table = u32.subarray(c.LTAB / 4, c.LTAB / 4 + (1 << c.LROOT)).fill(0);
-    inflater.reset();
-    inflater.push(bits.code(literal[256]).put(0, 80).done());
+    const bits = new Bits(), [literal] = dynamicHeader(bits, 1, lit, dist), literals = [...Array(256).keys()].filter((s) => lit[s]), long = (i in GIVEN || r(5) > 0) && literals.length > 0;
+    for (let k = 0; long && k < c.LONGTRIAL + 1000; k++) bits.code(literal[r.pick(literals)]);
+    opened.renew();
+    opened.memory.fill(0, c.LTAB, c.LTAB + 4 * c.LFIRST);
+    inflater.push(bits.code(literal[256]).put(0, i in GIVEN ? 8 * c.PLENTY : r.pick([80, 80, 8 * c.PLENTY])).done());
     inflater.start('raw');
     while (inflater.step() !== 'done');
 
-    const meant = decoded(lit), second = (b) => { const s = meant[b], after = meant[b >> lit[s]]; return s >= 0 && s < 256 && after >= 0 && after < 256 && lit[s] + lit[after] <= c.LROOT ? after : -1; };
-    let pairs = 0;
-    for (let b = 0; b < 1 << c.LROOT; b++) pairs += second(b) >= 0;
-    const paired = long && pairs * 2 ** (22 - c.LROOT) >= c.PAIRSHARE, longest = Math.min(c.LROOT, Math.max(1, ...lit));
-    if (long) seen[paired ? 'paired' : 'single']++;
-    assert.equal(table.filter((e) => (e & (c.LITERAL | c.INVALID)) === (c.LITERAL | c.INVALID)).length, paired ? pairs : 0, `code ${i}, entries with two literals`);
+    const { value: mask } = globals.lmask, root = Math.log2(mask + 1), longest = Math.max(1, ...lit);
+    assert(long ? root === c.LROOT || root === c.LWIDE : root === Math.min(c.LROOT, longest), `code ${i}: ${root} bits`);
+    seen[long ? root : 'plain']++;
+    const meant = decoded(lit), distances = decoded(dist);
+    /** What an entry says of one symbol: its bits, of which `n` are the code, and byte 3. */
+    const alone = (s) => s < 0 ? c.INVALID + 0x301 : s < 256 ? c.LITERAL + c.ONE + s * 256 + lit[s] : s === 256 ? c.END + (lit[s] + 2) * 256 + lit[s] : c.LENGTH + (s - 257) * 2 ** 19 + (lit[s] + 2) * 256 + lit[s] + LENGTHS[s - 257][1];
     for (let b = 0; b < 1 << 15; b++) {
-      const got = u32[find(c.LTAB, 1, c.LROOT, (1 << (paired ? c.LROOT : longest)) - 1, b)], s = meant[b], also = paired && lit[s] <= c.LROOT ? second(b & ((1 << c.LROOT) - 1)) : -1;
-      const taken = (lit[s] + 2) << 8, [base, more, mask] = s > 256 ? extra(...LENGTHS[s - 257]) : [s, 0, 0];
-      const expected = s < 0 ? c.SPECIAL + c.INVALID + 0x301 : s === 256 ? taken + lit[s] + c.SPECIAL + c.END : s > 256 ? taken + lit[s] + more + base * 2 ** 16 + mask * 2 ** 25
-        : also >= 0 ? taken + lit[s] + lit[also] + c.LITERAL + 0x80 + s * 2 ** 16 + also * 2 ** 24 : taken + lit[s] + c.LITERAL + 0x40 + s * 2 ** 16;
-      if (b < 1 << c.LROOT && lit[s] > c.LROOT) { // a second level is as large as the longest code in it needs
-        const longest = Math.max(...Array.from({ length: 16 }, (_, more) => lit[meant[b + (more << c.LROOT)]]));
-        assert.equal(u32[c.LTAB / 4 + b] >>> 28, longest - c.LROOT, `code ${i}, second level of ${b.toString(2)}`);
+      const got = find(c.LTAB, c.LROOT, mask, b), s = meant[b], n = lit[s];
+      let expected = alone(s);
+      if (long && n <= root - 2) {
+        const known = b & mask; // the rest of `b` must not matter
+        if (s < 256) {
+          const next = meant[known >> n];
+          if (next >= 0 && next < 256 && lit[next] <= Math.min(10, root - n)) { expected = c.LITERAL + 2 * c.ONE + next * 2 ** 16 + s * 256 + n + lit[next]; seen.pairs++; }
+        } else if (s > 256 && s < 284) {
+          const [base, extra] = LENGTHS[s - 257], length = base + ((known >> n) & (2 ** extra - 1)), taken = n + extra, d = distances[known >> taken];
+          if (taken <= root - 2 && d >= 0 && dist[d] <= Math.min(c.DROOT, root - taken)) {
+            // copied 16 bytes at a time, a match must not need what it has made itself
+            if (DISTANCES[d][0] >= Math.min(length, 16)) { expected = length * c.ONE + d * 2 ** 19 + (taken + dist[d] + 2) * 256 + taken + dist[d] + DISTANCES[d][1]; seen.whole++; seen.extra += extra; } else seen.near++;
+          }
+        }
+      }
+      if (b <= mask && n > c.LROOT) { // a second level is as large as the longest code in it needs
+        const longest = Math.max(...Array.from({ length: 16 }, (_, more) => lit[meant[(b & (1 << c.LROOT) - 1) + (more << c.LROOT)]])), e = u32[c.LTAB / 4 + b];
+        assert.deepEqual([kind(e), e >>> 21 & 7], [c.ELSEWHERE, longest - c.LROOT], `code ${i}, second level of ${b.toString(2)}`);
+        assert(((e >>> 8) & 0x1fff) >= c.LFIRST);
       }
       if (got !== expected) assert.fail(`code ${i}, literal/length bits ${b.toString(2)}, symbol ${s}: 0x${got.toString(16)}, not 0x${expected.toString(16)}`);
     }
-    const distances = decoded(dist);
     for (let b = 0; b < 1 << 15; b++) {
-      const at = find(c.DTAB, 2, c.DROOT, 255, b), s = distances[b], [base, more, mask] = s < 0 ? [0, 0, 0] : extra(...DISTANCES[s]);
-      const expected = s < 0 ? c.SPECIAL + c.INVALID + 0x301 : ((dist[s] + 2) << 8) + dist[s] + more + base * 2 ** 16;
-      if (u32[at] !== expected || (s >= 0 && u32[at + 1] !== mask)) assert.fail(`code ${i}, distance bits ${b.toString(2)}, symbol ${s}: 0x${u32[at].toString(16)}, not 0x${expected.toString(16)}`);
+      const got = find(c.DTAB, c.DROOT, 255, b), s = distances[b], expected = s < 0 ? c.INVALID + 0x301 : s * 2 ** 19 + (dist[s] + 2) * 256 + dist[s] + DISTANCES[s][1];
+      if (got !== expected) assert.fail(`code ${i}, distance bits ${b.toString(2)}, symbol ${s}: 0x${got.toString(16)}, not 0x${expected.toString(16)}`);
     }
   }
-  assert(seen.paired > 5 && seen.single > 5, JSON.stringify(seen));
+  assert(Object.values(seen).every((n) => n > 5), JSON.stringify(seen));
+  // what the symbols stand for
+  LENGTHS.forEach(([base, extra], i) => assert.deepEqual([...u32.subarray(c.LBASE / 4 + 2 * i, c.LBASE / 4 + 2 * i + 2)], [base, 2 ** extra - 1]));
+  DISTANCES.forEach(([base, extra], i) => assert.deepEqual([...u32.subarray(c.DBASE / 4 + 2 * i, c.DBASE / 4 + 2 * i + 2)], [base + c.PLACE, 2 ** extra - 1]));
+  for (let n = 0; n <= 16; n++) assert.equal(inflater.memory[c.NEAR + n], DISTANCES.findIndex(([base]) => base >= n));
 });
 
 test('more than 255 codes of one length, and nothing of it is left for the next block', () => {

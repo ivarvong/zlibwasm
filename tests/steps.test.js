@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { InflateError, Inflater, crc32 } from '../lib/index.js';
-import { Bits, dynamicHeader, random } from './streams.js';
+import { run } from './check.js';
+import { Bits, DISTANCES, LENGTHS, dynamicHeader, random, reference } from './streams.js';
 
 const r = random(5);
 const failsWith = (code) => (error) => error instanceof InflateError && error.code === code;
@@ -205,23 +206,58 @@ test('a budget bounds the blocks of a step too, not only its bytes', () => {
   assert(steps <= 52000 / 60, `${steps} steps`); // and it is not used up before its time
 });
 
-test('entries for two literals count too, if they are made', () => {
-  // Each block makes 2100 bytes, just enough for the decoder to look whether that is worth it. It is for codes
-  // of 2 bits: then a step of 16 KiB has room for 5 or 6 blocks of 1 + 2 KiB. For codes of 8 bits its output is what fills it.
-  for (const [distinct, least, most] of [[2, 20, 24], [128, 16, 20]]) {
+test('going over the tables a second time counts too', () => {
+  // Each block makes 150 or 300 bytes, just enough for that. So a step of 16 KiB has room for 5 or 6 blocks of 1 + 2 KiB, and
+  // for one less if their codes have 8 bits. If the blocks are a bit smaller, it has for 10 or more.
+  for (const [distinct, bytes, least, most] of [[2, 150, 16, 20], [2, 300, 19, 23], [128, 300, 19, 24], [2, 100, 7, 10]]) {
     const bits = new Bits(), litlens = Array(257).fill(0), blocks = 100, inflater = new Inflater();
     for (let i = 0; i < distinct; i++) litlens[i] = Math.log2(distinct) + 1;
     litlens[256] = 1;
     for (let b = 1; b <= blocks; b++) {
       const [literal] = dynamicHeader(bits, b === blocks ? 1 : 0, litlens, [1]);
-      for (let i = 0; i < 2100; i++) bits.code(literal[i % distinct]);
+      for (let i = 0; i < bytes; i++) bits.code(literal[i % distinct]);
       bits.code(literal[256]);
     }
     const data = bits.done();
     let steps = 0, state;
     inflater.start('raw');
     for (let at = 0; state !== 'done'; at += inflater.push(data.subarray(at))) { state = inflater.step(16384); if (inflater.output.length) steps++; }
-    assert(steps >= least && steps <= most, `${steps} steps for ${distinct} literals`);
+    assert(steps >= least && steps <= most, `${steps} steps for blocks of ${bytes} with ${distinct} literals`);
+  }
+});
+
+const LONG = [257, 258, 259, 260, 261, 262, 263, 264, 265, 268, 273]; // 3 to 12, 17, 18, and 35 to 42 bytes
+/** A block of matches and a few literals, nearly all of them in entries that take two codes at once. `far` has the symbols of the distances. */
+function joined(far) {
+  const bits = new Bits(), lengths = Array(286).fill(0);
+  for (const symbol of [65, 66, 67, 68, 256, ...LONG]) lengths[symbol] = 4;
+  const [literal, back] = dynamicHeader(bits, 1, lengths, Array.from({ length: 30 }, (_, i) => (i < 2 ? 4 : 5)));
+  const some = (n) => { while (n--) bits.code(literal[65 + r(4)]); };
+  some(600);
+  for (let i = 0; i < 700; i++) {
+    const symbol = r.pick(LONG), [, extra] = LENGTHS[symbol - 257], distance = far[r(far.length)];
+    bits.code(literal[symbol]).put(r(2 ** extra), extra).code(back[distance]).put(r(2 ** DISTANCES[distance][1]), DISTANCES[distance][1]);
+    if (r(3) === 0) some(1 + r(5));
+  }
+  return bits.code(literal[256]).done();
+}
+
+test('entries that take two codes: a pause at every byte of the input and of the output, and an end too', () => {
+  const inflater = new Inflater();
+  for (const far of [[0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 12, 17]]) {
+    const data = joined(far), { output } = reference(data, 'raw'), size = output.length;
+    const same = (got, what) => assert(got.kind === 'done' && got.output.equals(output) && got.consumed === data.length, what);
+    for (let at = 0; at <= data.length; at++) { let n = 0; same(run(inflater, data, 'raw', { piece: () => (n++ ? data.length : at || 1) }), `the input in two at ${at}`); }
+    for (let at = 1; at <= size; at++) { let n = 0; same(run(inflater, data, 'raw', { budget: () => (n++ ? 65536 : at) }), `the first step of ${at}`); }
+    for (let limit = 0; limit < size; limit++) {
+      const got = run(inflater, data, 'raw', { maxOutput: limit });
+      assert(got.code === 'OUTPUT_LIMIT' && got.output.equals(output.subarray(0, limit)), `a limit of ${limit}`);
+    }
+    for (let end = data.length - 300; end < data.length; end++) {
+      const got = run(inflater, data.subarray(0, end), 'raw');
+      assert(got.kind === 'truncated' && got.output.equals(output.subarray(0, got.output.length)) && output.length - got.output.length < 40 * (data.length - end + 2), `cut off at ${end}`);
+    }
+    for (const budget of [1, 2, 3, 16, 31, 32, 33, 387, 388, 389, 1000]) same(run(inflater, data, 'raw', { budget: () => budget }), `steps of ${budget}`);
   }
 });
 

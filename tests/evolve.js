@@ -176,7 +176,7 @@ function shuffle(r, a, b) {
   return bits.done();
 }
 
-const SIZES = [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 64, 100, 257, 258, 295, 296, 297, 300, 512, 1024, 1025, 2048, 4096, 8192, 32768, 65535];
+const SIZES = [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 64, 100, 257, 258, 300, 384, 387, 388, 389, 512, 1024, 1025, 2048, 4096, 8192, 32768, 65535];
 /** @param {any} r @param {Input} input @param {Input} other @returns {Input} */
 function mutate(r, input, other) {
   let { format, data, cuts, limit, crc } = input;

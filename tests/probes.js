@@ -103,9 +103,9 @@ function instrument() {
 
 /**
  * The most operations a step may take. The first number is for the tables of one block and for the end of a step,
- * where the careful path makes up to 296 bytes. See tests/work.test.js for streams that come near.
+ * where the careful path makes up to 388 bytes. See tests/work.test.js for streams that come near.
  */
-export const mostWork = (budget) => 80000 + 48 * budget;
+export const mostWork = (budget) => 90000 + 54 * budget;
 
 /** How often, coarsely: 1, 2, 3, 4-7, 8-15, 16-31, 32-127, or more. As in AFL, from 1 to 8; 0 for never. */
 export const bucket = (n) => (n < 4 ? n : n < 8 ? 4 : n < 16 ? 5 : n < 32 ? 6 : n < 128 ? 7 : 8);
