@@ -86,7 +86,8 @@ test('the example for streams fails in one place when the stream is bad', () => 
 
 test('the numbers in the README are those of this build', () => {
   const readme = read('README.md'), number = (pattern) => Number(pattern.exec(readme)[1].replaceAll(',', ''));
-  assert.equal(number(/\*\*([\d,]+) bytes\*\*/), wasm.length);
+  assert.equal(number(/ in ([\d,]+) bytes of hand-written WebAssembly/), wasm.length);
+  assert.equal(number(/ a fixed (\d+) KiB/) * 1024, new zlibwasm.Inflater().memory.length);
   assert(Math.abs(read('tools/wat.js').split('\n').length - number(/assembler in (\d+) lines/)) < 5);
 });
 
@@ -97,8 +98,9 @@ test('the speeds in the README are those in bench/results.txt, and so is what it
   assert.equal(rows.length, 8);
   for (const [name, speeds] of rows) assert.deepEqual(speeds, numbers(measured.split('\n').find((line) => line.startsWith(name === 'streams' ? 'small streams' : `${name}  `))), name);
   const table = new Map(rows), times = (name) => { const [ours, ourSized, , node, nodeSized] = table.get(name); return [ours / node, ourSized / nodeSized]; };
-  const [, least, most] = /is ([\d.]+) to ([\d.]+) times as fast as Node/.exec(readme).map(Number), ratios = ['machine code', 'machine code, gzip', 'JSON lines', 'text'].flatMap(times);
-  assert.deepEqual([Math.min(...ratios).toFixed(1), Math.max(...ratios).toFixed(1)], [least, most].map((n) => n.toFixed(1)));
+  const claims = [...readme.matchAll(/([\d.]+) to ([\d.]+) times as fast/g)].map(([, least, most]) => [least, most]), ratios = ['machine code', 'machine code, gzip', 'JSON lines', 'text'].flatMap(times);
+  const range = [Math.min(...ratios).toFixed(1), Math.max(...ratios).toFixed(1)];
+  assert.deepEqual(claims, [range, range]); // at the top and under Speed
   assert(Math.min(...times('streams')) >= Number(/small streams ([\d.]+) times or more/.exec(readme)[1]));
 });
 

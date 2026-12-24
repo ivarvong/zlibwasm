@@ -1,15 +1,17 @@
 # zlibwasm
 
-Inflate for **zlib**, **gzip** and **raw deflate** in a hand-written WebAssembly module of **7,267 bytes**. No dependencies, and none to build it either.
+zlibwasm decompresses zlib, gzip and raw deflate data in JavaScript, including when it sits inside something else, like a git pack, a PDF or your own log format. It tells you exactly where each compressed stream ends and hands back the bytes after it. The built-in `DecompressionStream` treats those bytes as an error.
 
-It exists for what `DecompressionStream` and most wrappers around zlib don't give you:
+It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.1 to 1.7 times as fast](#speed) as Node's own zlib, in 7,267 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
+
+In detail:
 
 - **The exact end of a stream.** A zlib stream does not say how long it is, and in a git pack, a PDF or your own log format something else follows it. You get the number of bytes it took up, and the rest back untouched, however the input was cut.
 - **Work in bounded steps.** One step reads at most 64 KiB and makes at most 64 KiB. That takes 0.1 to 0.2 ms, and [0.5 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
 - **Fixed memory.** 192 KiB per inflater, whatever the stream. The memory cannot grow, and the streams make output only when somebody reads it.
 - **Limits that hold.** `maxOutput` stops a decompression bomb before the first byte too many; `expectedSize` holds a stream to the size its header claims.
 
-It only decompresses. If you are on Node and have whole buffers, `node:zlib` is built in; this library is [faster on most data](#speed), but that alone is seldom worth a dependency.
+It only decompresses.
 
 ## Use
 
