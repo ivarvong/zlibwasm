@@ -31,6 +31,12 @@ test('there are no dependencies', () => {
   }
 });
 
+test('CI runs actions by commit, because a tag can be moved to other code', () => {
+  const uses = [...read('.github/workflows/ci.yml').matchAll(/\buses: *(.*)$/gm)].map(([, action]) => action);
+  assert(uses.length > 0);
+  for (const action of uses) assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+});
+
 test('the declarations name exactly what there is', () => {
   const types = read('lib/index.d.ts'), names = [...types.matchAll(/^export (?:class|function) (\w+)/gm)].map(([, name]) => name);
   assert.deepEqual([...new Set(names)].sort(), Object.keys(zlibwasm).sort());

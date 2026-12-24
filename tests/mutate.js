@@ -186,7 +186,7 @@ class Slot {
   constructor() {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mutate-'));
     process.once('exit', () => this.close());
-    for (const name of ['src', 'lib', 'tools', 'tests', 'bench', 'docs', 'build.js', 'package.json', 'README.md']) fs.cpSync(path.join(root, name), path.join(this.dir, name), { recursive: true });
+    for (const name of ['src', 'lib', 'tools', 'tests', 'bench', 'docs', '.github', 'build.js', 'package.json', 'README.md']) fs.cpSync(path.join(root, name), path.join(this.dir, name), { recursive: true });
   }
   close() { this.child?.kill('SIGKILL'); this.child = undefined; this.stop?.(); if (!process.argv.includes('--show')) fs.rmSync(this.dir, { recursive: true, force: true }); }
 
