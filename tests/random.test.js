@@ -8,9 +8,10 @@ import { boundsChecked } from './bounds.js';
 import { check } from './check.js';
 import { random, randomCase } from './streams.js';
 
-test('random streams, as shipped', () => {
-  const r = random(2), inflater = new Inflater();
-  for (let i = 0; i < 1500; i++) check(r, inflater, randomCase(r));
+// In parts, because Bun gives a test five seconds.
+for (const seed of [2, 12, 22]) test(`random streams, as shipped, seed ${seed}`, () => {
+  const r = random(seed), inflater = new Inflater();
+  for (let i = 0; i < 500; i++) check(r, inflater, randomCase(r));
 });
 
 test('random streams, with every memory access checked', () => {
