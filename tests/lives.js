@@ -266,6 +266,8 @@ export async function life(seed) {
       if (!left && how !== 'tee') assert.equal(all.length, whole.output.length, 'the error came before all of the output');
     } else assert(given.some((g) => g === error || g === error.name || (how === 'tee' && error.includes?.(g))), `an error from nowhere: ${error?.stack ?? error}`);
   }
+  // `onTrailing` is called when the stream is over, so nothing that happens then or later can spoil it
+  if (got.length) assert.equal(result.state, 'fulfilled', `onTrailing was called, and yet the result is ${result.error?.stack ?? result.error}`);
   // nothing that nobody did
   if (!given.length) assert.equal(result.error?.code, whole.code);
   if (!given.length && sink !== 'throws' && sink !== 'rejects' && sink !== 'never') {

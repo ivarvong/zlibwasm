@@ -63,7 +63,7 @@ Read and write at the same time, as here: output is made only when it is read, s
 
 However much a chunk expands to, timers go on firing, so a time limit can stop a stream. Give it up by its readable side (`reader.cancel()`) or with `writer.abort()`. The `signal` of `pipeTo` waits for the write in progress first, and that waits for a reader; the platform's own streams do the same.
 
-Without `onTrailing`, input after the end is an error.
+Without `onTrailing`, input after the end is an error. With it, the stream is over by the first call, so an error in `onTrailing` goes to the writer alone: use `pipeTo` as above, because `pipeThrough` drops it.
 
 ### Steps
 

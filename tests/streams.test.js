@@ -172,6 +172,32 @@ test('with onTrailing the output ends when the stream does, though the writer st
   await assert.rejects(soon(writing), /no room/); // its errors go to the writer
 });
 
+test('nothing that goes wrong in onTrailing or after the end spoils the stream, however it is cut', async () => {
+  const one = zlib.deflateSync('one'), both = Buffer.concat([one, Buffer.from('two and three')]), reason = new Error('no room');
+  const ways = {
+    throws: () => { throw reason; },
+    rejects: () => Promise.reject(reason),
+    'rejects later': async () => { await turn(); throw reason; },
+    cancels: ({ reader }) => { reader.cancel(reason).catch(() => {}); },
+    aborts: ({ writer }) => { writer.abort(reason).catch(() => {}); },
+  };
+  for (const [way, act] of Object.entries(ways)) for (const past of [0, 1]) for (const waits of [false, true]) {
+    const name = `onTrailing ${way}, the first chunk ends ${past ? 'behind the end' : 'at the end'}, the second is written ${waits ? 'when the first is done' : 'at once'}`;
+    const calls = [], all = quiet(inflateStream('zlib', { onTrailing: (bytes) => { calls.push(bytes.length); return act(all); } })), { writer, reader, result } = all;
+    const first = writer.write(both.subarray(0, one.length + past));
+    first.catch(() => {});
+    const second = (async () => { if (waits) await first; return writer.write(both.subarray(one.length + past)); })();
+    second.catch(() => {});
+    assert.equal(Buffer.from((await soon(reader.read())).value).toString(), 'one', name);
+    assert.equal((await soon(reader.read())).done, true, name);
+    assert.deepEqual(await soon(result), { consumed: one.length, produced: 3 }, name);
+    // The writer hears of it. A write in which somebody cancels or aborts is still a good one.
+    const good = way === 'cancels' || way === 'aborts', settled = await soon(Promise.allSettled([first, second]));
+    assert.deepEqual(settled.map((write) => write.reason), way === 'cancels' ? [undefined, undefined] : past ? [good ? undefined : reason, reason] : [undefined, good ? undefined : reason], name);
+    assert.deepEqual(calls, way === 'cancels' && past ? [past, both.length - one.length - past] : [past || both.length - one.length], name);
+  }
+});
+
 test('cancel, abort and chunks of the wrong type settle everything', async () => {
   const reason = new Error('client went away');
   const ends = [

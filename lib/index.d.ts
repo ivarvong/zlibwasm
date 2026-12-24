@@ -65,6 +65,9 @@ export interface InflateStreamOptions {
    * Receives every byte written after the end of the stream, in order. The
    * readable side then closes at the end of the stream and does not wait for
    * the writable side. If this returns a promise, the writer waits for it.
+   * If it throws or its promise is rejected, that error goes to the writer
+   * alone: `result` and the readable side have ended by then, without one.
+   * `pipeThrough` drops the writer's errors; `pipeTo` reports them.
    * Without this option such bytes fail with TRAILING_DATA.
    */
   onTrailing?: (bytes: Uint8Array<ArrayBuffer>) => unknown;
