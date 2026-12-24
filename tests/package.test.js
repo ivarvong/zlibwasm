@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import * as zlibwasm from 'zlibwasm';
 import { constants } from '../tools/wat.js';
 
@@ -82,6 +83,17 @@ test('the example for streams fails in one place when the stream is bad', () => 
   const [, imports, rest] = /^((?:import [^\n]*\n)+)(.*)$/s.exec(code.replace(good, "'not compressed at all'"));
   const script = `${imports} process.on('unhandledRejection', () => console.log('unhandled'));\ntry {${rest}} catch (error) { console.log(error.code); }`;
   assert.equal(node('--input-type=module', '--eval', script), 'CORRUPT\n');
+});
+
+test('DecompressionStream never gives you what follows a stream, as the README says', async () => {
+  const plain = 'one stream', compress = /** @type {const} */ ([['deflate', zlib.deflateSync], ['gzip', zlib.gzipSync], ['deflate-raw', zlib.deflateRawSync]]);
+  for (const [format, sync] of compress) for (const cut of [false, true]) {
+    const parts = [sync(plain), Buffer.from('the next record')], chunks = cut ? parts : [Buffer.concat(parts)];
+    let text = '', failed = false;
+    // on Node 22 there is no error for raw deflate
+    try { for await (const chunk of ReadableStream.from(chunks).pipeThrough(new DecompressionStream(format))) text += Buffer.from(chunk).toString('latin1'); } catch { failed = true; }
+    assert(failed ? plain.startsWith(text) : text === plain, `${format}: ${text}`);
+  }
 });
 
 test('the numbers in the README are those of this build', () => {

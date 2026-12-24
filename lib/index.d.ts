@@ -65,8 +65,7 @@ export interface InflateStreamOptions {
    * Receives every byte written after the end of the stream, in order. The
    * readable side then closes at the end of the stream and does not wait for
    * the writable side. If this returns a promise, the writer waits for it.
-   * Without this option such bytes fail with TRAILING_DATA, as they do in
-   * DecompressionStream.
+   * Without this option such bytes fail with TRAILING_DATA.
    */
   onTrailing?: (bytes: Uint8Array<ArrayBuffer>) => unknown;
 }
