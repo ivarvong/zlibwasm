@@ -198,6 +198,41 @@ test('an error that is not about the data comes out as it is', async () => {
   same(gunzipSync(file), text);
 });
 
+/** A stream on an inflater of its own, whose module calls `step` instead of its step, with that one. */
+async function stepping(step) {
+  const { Instance } = WebAssembly, four = Array.from({ length: 4 }, () => inflateStream('zlib')); // whatever is idle is in use now
+  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); const { exports } = this; return { exports: { ...exports, step: (budget) => step(exports.step, budget) } }; } };
+  try { return inflateStream('zlib'); } finally { WebAssembly.Instance = Instance; for (const { readable } of four) await readable.cancel(); }
+}
+
+test('a step that breaks off, as for want of stack, is an error, and what was given is not given again', async () => {
+  const broken = new RangeError('Maximum call stack size exceeded');
+  let calls = 0;
+  const { writable, readable, result } = await stepping((real, budget) => { if (++calls === 3) throw broken; return real(budget); }), writer = writable.getWriter(), reader = readable.getReader();
+  for (const promise of [writer.write(stored), writer.closed, reader.closed]) promise.catch(() => {});
+  const { value } = await soon(reader.read()); // the first step had no input
+  same(value, large.subarray(0, value.length));
+  await assert.rejects(soon(reader.read()), broken);
+  await assert.rejects(soon(result), broken);
+});
+
+test('nor does the decoder run on the stack of whoever reads, which may be nearly used up', async () => {
+  let reading = false, calls = 0;
+  const { writable, readable } = await stepping((real, budget) => { assert(!reading); calls++; return real(budget); }), writer = writable.getWriter(), reader = readable.getReader(), parts = [];
+  writer.write(stored).then(() => writer.close()).catch(() => {});
+  for (;;) {
+    await turn(); // now nothing holds the platform up
+    reading = true;
+    const next = reader.read();
+    reading = false;
+    const { value, done } = await soon(next);
+    if (done) break;
+    parts.push(value);
+  }
+  same(Buffer.concat(parts), large);
+  assert(calls > 3);
+});
+
 test('timers fire while a bomb goes off', async () => {
   // writer and reader have all they need, so nothing here waits for the event loop
   const bomb = zlib.deflateRawSync(Buffer.alloc(2 ** 25)), { writable, readable, result } = inflateStream('raw'), writer = writable.getWriter(), reader = readable.getReader(), reason = new Error('took too long');

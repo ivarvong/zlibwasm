@@ -86,7 +86,7 @@ The references are Node's zlib, which is Chromium's fork, and, with `--python`, 
 
 With `onTrailing`, the stream settles before what follows it is handed over, and the write whose chunk held the end hands it over itself. So whatever goes wrong there is that write's error by construction. If that were left to the promises, their order would decide whether an error in `onTrailing` spoils a sound stream, and the engines do not agree on that order.
 
-Instances behind `inflateSync` and the streams are reused, up to four idle ones. They are never handed out, so no caller can keep one that has gone on to another stream. Inside `lib/zlibwasm.js` the stream code has to see to that itself: there are two places where it waits, and after either it goes back to the top of its one loop, which asks whether it still has its inflater.
+Instances behind `inflateSync` and the streams are reused, up to four idle ones. They are never handed out, so no caller can keep one that has gone on to another stream. Inside `lib/zlibwasm.js` the stream code has to see to that itself: wherever it waits it goes to the top of its one loop next, which asks whether it still has its inflater. The first wait is for no more than a microtask: whoever calls `read` may have used up nearly all of the stack, and a decoder that breaks off for want of it has lost its place.
 
 ## How it is tested
 

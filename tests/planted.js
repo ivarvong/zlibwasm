@@ -55,7 +55,7 @@ export const PLANTED = [
   ['the end of the input is always an error', "if (state !== 'done') decoder.end();", 'decoder.end();'],
   ['without onTrailing the stream ends before its input', "if (unread.length || chunk.length) throw new InflateError('TRAILING_DATA');", "if (unread.length || chunk.length) throw new InflateError('TRAILING_DATA'); return succeed();"],
   ['what follows inside the inflater is no error', 'if (unread.length || chunk.length) throw', 'if (chunk.length) throw'],
-  ['an error overtakes the output before it', 'if (!inflater.output.length) throw error;', 'throw error;'],
+  ['an error overtakes the output before it', 'if (!(error instanceof InflateError && inflater.output.length)) throw error;', 'throw error;'],
   ['an error that comes with output waits for more input', "throw error; state = 'more'; }", 'throw error; }'],
   ['output is a view of the memory', 'enqueue(inflater.output.slice())', 'enqueue(inflater.output)'],
   ['an error of the decoder goes nowhere', 'catch (error) { fail(error); }\n  }', 'catch { /* */ }\n  }'],
