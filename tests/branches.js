@@ -133,7 +133,7 @@ export const impossible = (row) => IMPOSSIBLE.find(([what]) => what.test(describ
 export const missing = (row) => !(row.alone ?? row.times);
 export const wrong = (rows) => rows.flatMap((row) => (missing(row) && !impossible(row) ? [`${row.file}:${row.id} ${describe(row)}`] : !missing(row) && impossible(row) ? [`not impossible after all: ${describe(row)}`] : []));
 
-const TARGET = { 'src/inflate.wat': 'wat', 'lib/zlibwasm.js': 'js', 'lib/index.js': 'entry', 'tools/wat.js': 'asm' };
+const TARGET = { 'src/inflate.wat': 'wat', 'lib/zlibwasm.js': 'js', 'lib/index.js': 'entry', 'lib/workerd.js': 'workerd', 'tools/wat.js': 'asm' };
 /** The change of tests/mutate.js that makes this way go wrong. */
 const OTHERWISE = { yes: 'never', then: 'never', taken: 'never', no: 'always', else: 'always', 'not taken': 'always', called: '', used: 'no-default', nothing: 'left-only', something: 'right-only', first: 'second', second: 'first', throws: 'catch-nothing', rounds: 'no-round', 'no round': '', round: '' };
 

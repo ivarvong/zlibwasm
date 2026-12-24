@@ -354,10 +354,10 @@ test('where there is no setImmediate, a turn waits for a timer only if there are
 });
 
 test('a turn that cannot be had is an error, and not the end of the output', async () => {
-  const { setImmediate } = globalThis, broken = new Error('no more turns'), { writer, reader, result } = quiet(inflateStream('zlib'));
+  const { setImmediate, scheduler } = /** @type {any} */ (globalThis), broken = new Error('no more turns'), refuse = () => { throw broken; }, { writer, reader, result } = quiet(inflateStream('zlib'));
   writer.write(zlib.deflateSync(Buffer.alloc(2 ** 24))).catch(() => {});
-  globalThis.setImmediate = () => { throw broken; };
-  try { await assert.rejects((async () => { while (!(await reader.read()).done); })(), broken); } finally { globalThis.setImmediate = setImmediate; }
+  Object.assign(globalThis, { setImmediate: refuse, scheduler: { wait: refuse } }); // the entry for Workers takes the second
+  try { await assert.rejects((async () => { while (!(await reader.read()).done); })(), broken); } finally { Object.assign(globalThis, { setImmediate, scheduler }); }
   await assert.rejects(result, broken);
 });
 

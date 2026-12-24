@@ -1,7 +1,7 @@
 // Tests the tests: plants one small bug at a time and sees whether any test notices.
-//   node tests/mutate.js [--target=wat,js,entry,asm] [--decisions] [--line=N] [--sample=N --seed=1] [--jobs=2]
+//   node tests/mutate.js [--target=wat,js,entry,workerd,asm] [--decisions] [--line=N] [--sample=N --seed=1] [--jobs=2]
 //                        [--out=FILE] [--again=FILE] [--tests=steps,format] [--table=FILE] [--id=ID [--show]] [--list]
-// wat is src/inflate.wat, js is lib/zlibwasm.js, entry is lib/index.js, asm is tools/wat.js.
+// wat is src/inflate.wat, js is lib/zlibwasm.js, entry is lib/index.js, workerd is lib/workerd.js, asm is tools/wat.js.
 // --decisions leaves out what is not about a decision. --out appends one
 // line of JSON per mutant and skips those that are in there already, so a run can go on
 // later; --again runs only what survived in such a file, --tests only these test files;
@@ -40,6 +40,7 @@ const TARGETS = {
   wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'checksums', 'states', 'rfc', 'module', 'tables', 'random'] },
   js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'orders', 'streams', 'work', 'module'] },
   entry: { file: 'lib/index.js', mutants: jsMutants, tests: ['streams', 'package', 'callers'] },
+  workerd: { file: 'lib/workerd.js', mutants: jsMutants, tests: ['package'] },
   asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'] },
 };
 const LIMIT = 45_000, QUICK_LIMIT = 30_000; // ms, far more than they take, also on a busy machine
@@ -277,7 +278,7 @@ class Slot {
 async function main() {
   const lines = (file) => (file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const id = option('id'), line = option('line'), out = option('out'), again = option('again'), tests = option('tests')?.split(',').filter(Boolean), decisions = process.argv.includes('--decisions');
-  const targets = (id ? id.split(':')[0] : option('target', 'wat,js,entry,asm')).split(','), done = new Set(lines(out).map((m) => m.id)), survived = again && new Set(lines(again).filter((m) => m.verdict === 'survived').map((m) => m.id));
+  const targets = (id ? id.split(':')[0] : option('target', 'wat,js,entry,workerd,asm')).split(','), done = new Set(lines(out).map((m) => m.id)), survived = again && new Set(lines(again).filter((m) => m.verdict === 'survived').map((m) => m.id));
   /** the test files that get to this line of the JavaScript, if it has a decision that says so */
   const lineage = new Map();
   for (const { file, id, tests: by } of option('table') ? JSON.parse(fs.readFileSync(option('table'), 'utf8')) : []) { const key = `${file}:${id.split(':')[0]}`; lineage.set(key, new Set([...lineage.get(key) ?? [], ...by])); }

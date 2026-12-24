@@ -55,17 +55,34 @@ test('the types in lib/ are right, where there is a TypeScript to ask', { skip: 
   assert.equal(status, 0, stdout);
 });
 
-test('the entry for Workers takes the module from an import, and compiles nothing', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
-  // Stands in for workerd: .wasm imports are modules, and code generation is off.
-  const script = `
+/** Runs this in a process that stands in for workerd: .wasm imports are modules, and code generation is off. */
+const inWorker = (/** @type {string} */ script) => node('--conditions=workerd', '--input-type=module', '--eval', `
     import { registerHooks } from 'node:module';
     import fs from 'node:fs';
     globalThis.compiled = new WebAssembly.Module(fs.readFileSync('lib/inflate.wasm'));
     WebAssembly.Module = class { constructor() { throw new WebAssembly.CompileError('Wasm code generation disallowed by embedder'); } };
     registerHooks({ load: (url, context, next) => url.endsWith('.wasm') ? { format: 'module', shortCircuit: true, source: 'export default globalThis.compiled' } : next(url, context) });
-    const { crc32 } = await import('zlibwasm');
-    console.log(import.meta.resolve('zlibwasm').split('/').pop(), crc32(Buffer.from('123456789')).toString(16));`;
-  assert.equal(node('--conditions=workerd', '--input-type=module', '--eval', script), 'workerd.js cbf43926\n');
+    const { crc32, inflateStream } = await import('zlibwasm');
+    ${script}`);
+
+test('the entry for Workers takes the module from an import, and compiles nothing', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+  assert.equal(inWorker("console.log(import.meta.resolve('zlibwasm').split('/').pop(), crc32(Buffer.from('123456789')).toString(16));"), 'workerd.js cbf43926\n');
+});
+
+test('and its streams give the event loop a turn without a timer, where there is another way', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+  const script = `
+    import zlib from 'node:zlib';
+    const real = setTimeout, counts = [];
+    let timers, waits;
+    globalThis.setTimeout = (...args) => { timers++; return real(...args); };
+    for (const scheduler of [undefined, { postTask() {} }, { wait(ms) { waits.push(ms); return new Promise(setImmediate); } }]) {
+      globalThis.scheduler = scheduler;
+      timers = 0; waits = [];
+      const { length } = Buffer.from(await new Response(new Blob([zlib.deflateSync(Buffer.alloc(2 ** 24))]).stream().pipeThrough(inflateStream('zlib'))).arrayBuffer());
+      counts.push([length === 2 ** 24, timers, waits.join()]);
+    }
+    console.log(JSON.stringify(counts));`;
+  assert.deepEqual(JSON.parse(inWorker(script)), [[true, 4, ''], [true, 4, ''], [true, 0, '0,0,0,0']]);
 });
 
 test('the examples in the README print what they say', () => {
