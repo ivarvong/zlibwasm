@@ -156,3 +156,30 @@ test('a view that lies about its length gets nothing but its own bytes', () => {
   assert.equal(inflater.unread.length, 5);
   for (const view of [new Real(header), Buffer.from(header)]) check(run(() => crc32(lying(view))), zlib.crc32(Buffer.from(header)), 'crc32'); // and does not wait for the rest for ever
 });
+
+test('a call from inside another one has blocks of its own', () => {
+  const { gunzipSync, inflateSync } = library, inner = text(300000, 0x80), outer = text(300000, 0), hidden = zlib.deflateSync(inner), data = zlib.deflateSync(outer, { level: 0 }), file = zlib.gzipSync(outer, { level: 0 });
+  for (const [plain, call] of /** @type {[Buffer, (view: Uint8Array) => any][]} */ ([[data, (view) => inflateSync(view, 'zlib').output], [claim(file, 0), gunzipSync], [Buffer.concat([file, file]), gunzipSync]])) for (let when = 1, all = 2; when <= all; when++) {
+    const view = new Real(plain);
+    let calls = 0, within;
+    // `subarray` asks for this
+    Object.defineProperty(view, 'constructor', { value: { [Symbol.species]: function (/** @type {[any, number, number]} */ ...args) { if (++calls === when) within = inflateSync(hidden, 'zlib').output; return new Real(...args); } } });
+    const { result, error } = run(() => call(view));
+    all = calls;
+    assert(calls > 2 && inner.equals(within));
+    if (error) assert.equal(error.code, 'CORRUPT'); else assert(result.every((/** @type {number} */ byte) => byte < 0x80), `${when} of ${calls}`);
+  }
+});
+
+test('no more than 32 MiB are kept', () => {
+  const { inflateSync } = library, size = () => it.kept.reduce((/** @type {number} */ sum, /** @type {Uint8Array} */ block) => sum + block.length, 0), data = (/** @type {number} */ n) => zlib.deflateSync(Buffer.alloc(n));
+  for (const [n, kept] of [[2 ** 25, 2 ** 25], [2 ** 26, 2 ** 25]]) {
+    it.kept = undefined;
+    assert.equal(run(() => inflateSync(data(n), 'zlib', { maxOutput: Infinity })).result.output.length, n);
+    assert.equal(size(), kept);
+  }
+  // Here most goes where the claim says. With the blocks of the call before there would be 96 MiB at once.
+  const { result } = run(() => library.gunzipSync(Buffer.concat([zlib.gzipSync(Buffer.alloc(2 ** 20)), zlib.gzipSync(Buffer.alloc(31 * 2 ** 20))])));
+  assert.equal(result.length, 2 ** 25);
+  assert(size() <= 2 ** 21, `${size()} bytes`);
+});

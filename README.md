@@ -110,7 +110,7 @@ A bad stream throws an `InflateError`, and its `code` says what you can do about
 | `SIZE_MISMATCH` | Not the output size you expected. |
 | `TRAILING_DATA` | Input after the end, where none belongs. |
 
-`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. The memory for the first of the two copies is kept for the next call, until the garbage collector takes it. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
+`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. The memory for the first of the two copies, up to 32 MiB of it, is kept for the next call. The garbage collector may take it, but a process that is idle can hold it for as long as it is. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
 
 A wrong argument, an unknown option included, is a `TypeError` or a `RangeError`, never a guess.
 
