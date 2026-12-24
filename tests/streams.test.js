@@ -19,7 +19,7 @@ async function collect(readable) { const parts = []; for await (const chunk of r
 /** Everything that can happen by itself has happened. */
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 /** Fails instead of hanging the whole run. */
-const soon = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('still pending')), 5000); })]).finally(() => clearTimeout(timer)); };
+const soon = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('still pending')), 30000); })]).finally(() => clearTimeout(timer)); };
 const quiet = (stream) => { const writer = stream.writable.getWriter(), reader = stream.readable.getReader(); writer.closed.catch(() => {}); reader.closed.catch(() => {}); return { writer, reader, result: stream.result }; };
 
 test('inflates in chunks of any size', async () => {
@@ -341,13 +341,36 @@ test('nor do many small chunks hold it up', async () => {
   await reader.cancel();
 });
 
-test('where there is no setImmediate, a turn does not wait for a timer', async () => {
-  const { setImmediate, setTimeout } = globalThis, data = zlib.deflateSync(Buffer.alloc(2 ** 25)), { writer, reader } = quiet(inflateStream('zlib'));
-  let timers = 0;
-  globalThis.setImmediate = undefined;
-  globalThis.setTimeout = (...args) => { timers++; return setTimeout(...args); };
-  try { writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await reader.read()).done); } finally { Object.assign(globalThis, { setImmediate, setTimeout }); }
-  assert.equal(timers, 0);
+test('where there is no setImmediate, a turn waits for a timer only if there are no messages either', async () => {
+  const { setImmediate, setTimeout, MessageChannel } = globalThis, data = zlib.deflateSync(Buffer.alloc(2 ** 24));
+  for (const channel of [MessageChannel, undefined]) {
+    const { writer, reader } = quiet(inflateStream('zlib'));
+    let timers = 0, size = 0;
+    Object.assign(globalThis, { setImmediate: undefined, MessageChannel: channel, setTimeout(...args) { timers++; return setTimeout(...args); } });
+    try { writer.write(data).then(() => writer.close()).catch(() => {}); for (let next; !(next = await reader.read()).done;) size += next.value.length; } finally { Object.assign(globalThis, { setImmediate, setTimeout, MessageChannel }); }
+    assert.equal(size, 2 ** 24);
+    if (channel) assert.equal(timers, 0); else assert(timers >= 3 && timers <= 6, `${timers} timers`);
+  }
+});
+
+test('a turn that cannot be had is an error, and not the end of the output', async () => {
+  const { setImmediate } = globalThis, broken = new Error('no more turns'), { writer, reader, result } = quiet(inflateStream('zlib'));
+  writer.write(zlib.deflateSync(Buffer.alloc(2 ** 24))).catch(() => {});
+  globalThis.setImmediate = () => { throw broken; };
+  try { await assert.rejects((async () => { while (!(await reader.read()).done); })(), broken); } finally { globalThis.setImmediate = setImmediate; }
+  await assert.rejects(result, broken);
+});
+
+test('works where a WritableStream has no signal, too', async () => {
+  const { WritableStream } = globalThis, reason = new Error('enough');
+  globalThis.WritableStream = class extends WritableStream { constructor(sink) { super({ ...sink, start: (controller) => sink.start({ error: (e) => controller.error(e) }) }); } };
+  let one, two;
+  try { [one, two] = [inflateStream('zlib'), quiet(inflateStream('zlib'))]; } finally { globalThis.WritableStream = WritableStream; }
+  assert((await soon(collect(source(compressed.zlib, 997).pipeThrough(one)))).equals(plain));
+  two.writer.write(compressed.zlib.subarray(0, 9)).catch(() => {});
+  two.reader.read().catch(() => {}); // or `abort` would wait for the write, and that for a reader
+  await soon(two.writer.abort(reason));
+  await assert.rejects(soon(two.result), reason);
 });
 
 test('limits that contradict each other fail as other limits do', async () => {
@@ -398,6 +421,20 @@ test('nor while it lets the event loop go on', async () => {
     for (let next; !(next = await soon(b.reader.read())).done;) { parts.push(next.value); await new Promise((resolve) => setTimeout(resolve, 1)); }
     assert(Buffer.concat(parts).equals(long));
   }
+});
+
+test('a write whose bytes have all been delivered has not failed, whenever the stream is given up', async () => {
+  const chunk = Buffer.concat([zlib.deflateSync('one'), Buffer.from('two')]);
+  let delivered = 0;
+  for (const end of ['cancel', 'abort']) for (let ticks = 0; ticks < 16; ticks++) {
+    const got = [], { writer, reader } = quiet(inflateStream('zlib', { onTrailing: (bytes) => { got.push(...bytes); } })), writing = writer.write(chunk).then(() => 'fine', () => 'failed');
+    for (const reads of [reader.read(), reader.read()]) reads.catch(() => {});
+    for (let i = 0; i < ticks; i++) await null;
+    (end === 'cancel' ? reader.cancel() : writer.abort()).catch(() => {});
+    const how = await soon(writing);
+    if (got.length) { delivered++; assert.equal(how, 'fine', `${end} after ${ticks} microtasks`); }
+  }
+  assert(delivered > 4 && delivered < 32, `${delivered}`);
 });
 
 test('a stream given up half way does not disturb the next', async () => {

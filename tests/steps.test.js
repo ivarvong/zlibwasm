@@ -261,6 +261,22 @@ test('entries that take two codes: a pause at every byte of the input and of the
   }
 });
 
+test('a literal comes out as soon as its bits are there, though its entry holds two', () => {
+  // 'a' has one bit. After some 2000 of them the table holds "aa", and that needs one more than a byte has left.
+  const lengths = Array(257).fill(0), bits = new Bits(), header = 17 + 19 * 3 + 258 * 4;
+  lengths[97] = 1; lengths[98] = lengths[256] = 2;
+  const [literal] = dynamicHeader(bits, 1, lengths, [1]);
+  for (let i = 0; i < 40000; i++) bits.code(literal[97]);
+  const data = bits.done(), inflater = new Inflater();
+  inflater.start('raw');
+  let at = inflater.push(data.subarray(0, 4000));
+  while (inflater.step() !== 'input');
+  for (; at < 4100; at += inflater.push(data.subarray(at, at + 1))) {
+    assert.equal(inflater.step(), 'input');
+    assert.equal(inflater.produced, at * 8 - header);
+  }
+});
+
 test('two inflaters do not know of each other', () => {
   const [a, b] = [new Inflater(), new Inflater()], plains = [r.bytes(200000), r.bytes(200000)], got = [[], []];
   const data = plains.map((plain) => zlib.deflateSync(plain)), at = [0, 0], over = [false, false];

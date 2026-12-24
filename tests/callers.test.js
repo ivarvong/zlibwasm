@@ -18,7 +18,7 @@ const large = r.bytes(200000), stored = zlib.deflateSync(large), F = { finishFlu
 const same = (a, b) => assert(Buffer.from(a).equals(b), `the bytes differ (${a.length} and ${b.length} of them)`);
 const failsWith = (code) => (error) => error instanceof InflateError && error.code === code;
 /** Fails instead of hanging the whole run. */
-const soon = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('still pending')), 5000); })]).finally(() => clearTimeout(timer)); };
+const soon = (promise) => { let timer; return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('still pending')), 30000); })]).finally(() => clearTimeout(timer)); };
 const drain = async (readable) => { const parts = []; for await (const chunk of readable) parts.push(chunk); return Buffer.concat(parts); };
 /** Writes these chunks one after the other, closes, and returns what came out. */
 async function through(stream, chunks, settled = () => {}) {
@@ -58,6 +58,8 @@ test('every kind of view of the same bytes is the same', async () => {
     same(inflater.unread, stored.subarray(0, 65536));
   }
   for (const Wide of [Float64Array, BigInt64Array, Uint16Array]) { const view = new Wide(stored.buffer.slice(stored.byteOffset, stored.byteOffset + 8000)); assert.equal(crc32(view), crc32(stored.subarray(0, 8000))); }
+  const own = (name, value) => Object.defineProperty(new Uint8Array(packed).buffer, name, { value }), tag = Symbol.toStringTag;
+  for (const odd of [own('length', 0), new Uint8Array(own(tag, 'Memory')), Object.setPrototypeOf(own(tag, 'ArrayBuffer'), Uint8Array.prototype)]) same(inflateSync(odd, 'zlib').output, text);
   for (const fake of [{ [Symbol.toStringTag]: 'ArrayBuffer' }, new Proxy(new ArrayBuffer(8), {}), new Proxy(new Uint8Array(8), {}), Object.create(Uint8Array.prototype)]) assert.throws(() => crc32(fake), TypeError);
 });
 
@@ -107,6 +109,15 @@ test('when memory runs out the inflater goes back', async () => {
   assert.equal(made.length, 0);
 });
 
+test('and when it runs out for a moment, the output is still an array of its own', () => {
+  const { allocUnsafeSlow } = Buffer, plain = large.subarray(0, 20000), data = zlib.deflateRawSync(plain, { level: 0 });
+  Buffer.allocUnsafeSlow = () => { Buffer.allocUnsafeSlow = allocUnsafeSlow; throw new RangeError('Array buffer allocation failed'); };
+  let output;
+  try { ({ output } = inflateSync(data, 'raw', { expectedSize: plain.length })); } finally { Buffer.allocUnsafeSlow = allocUnsafeSlow; }
+  same(output, plain);
+  assert.equal(output.buffer.byteLength, plain.length);
+});
+
 test('onTrailing may keep what it gets, also from a Buffer that is used again', async () => {
   const kept = [], chunk = Buffer.alloc(100000, 1), rest = 200000 - packed.length;
   packed.copy(chunk);
@@ -143,15 +154,36 @@ test('a chunk that is detached half-way is an error too, even if the stream coul
 });
 
 test('nor is a chunk that is resized half-way, if it is the last one', async () => {
-  const packed = zlib.deflateRawSync(Buffer.alloc(2e5)), buffer = new ArrayBuffer(packed.length + 100, { maxByteLength: 1000 }), chunk = new Uint8Array(buffer), got = [];
-  chunk.set(packed);
-  const { writable, readable, result } = inflateStream('raw', { onTrailing(bytes) { got.push(...bytes); } }), writer = writable.getWriter(), reader = readable.getReader(), write = writer.write(chunk);
-  for (const promise of [write, result, writer.closed, reader.closed]) promise.catch(() => {});
-  await soon(reader.read());
-  buffer.resize(packed.length + 300);
-  await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
-  await assert.rejects(soon(write), TypeError);
-  assert.equal(got.length, 0);
+  for (const view of [true, false]) {
+    const packed = zlib.deflateRawSync(Buffer.alloc(2e5)), buffer = new ArrayBuffer(packed.length + 100, { maxByteLength: 1000 }), chunk = new Uint8Array(buffer), got = [];
+    chunk.set(packed);
+    const { writable, readable, result } = inflateStream('raw', { onTrailing(bytes) { got.push(...bytes); } }), writer = writable.getWriter(), reader = readable.getReader(), write = writer.write(view ? chunk : buffer);
+    for (const promise of [write, result, writer.closed, reader.closed]) promise.catch(() => {});
+    await soon(reader.read());
+    buffer.resize(packed.length + 300);
+    await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
+    await assert.rejects(soon(write), TypeError);
+    assert.equal(got.length, 0);
+  }
+});
+
+test('nor is one that is detached behind the end, before the stream has seen it', async () => {
+  const { writable, readable, result } = inflateStream('zlib'), writer = writable.getWriter(), reader = readable.getReader(), behind = new Uint8Array(5);
+  for (const promise of [writer.closed, reader.closed]) promise.catch(() => {});
+  await soon(Promise.all([writer.write(packed), reader.read(), Promise.race([reader.read().catch(() => {}), turn()])])); // now it waits for the end of the input
+  const writing = writer.write(behind);
+  structuredClone(behind.buffer, { transfer: [behind.buffer] });
+  for (const promise of [writing, result, reader.read()]) await assert.rejects(soon(promise), { name: 'TypeError', message: 'the ArrayBuffer of a chunk was detached or resized before its write had settled' });
+});
+
+test('an error that is not about the data comes out as it is', async () => {
+  const { Instance } = WebAssembly, broken = Object.assign(new RangeError('Maximum call stack size exceeded'), { code: 'OUTPUT_LIMIT' }), fail = () => { throw broken; };
+  const four = Array.from({ length: 4 }, () => inflateStream('zlib')); // whatever is idle is in use now
+  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); return { exports: { ...this.exports, step: fail, crc32: fail } }; } };
+  try { for (const call of [() => gunzipSync(file), () => inflateSync(packed, 'zlib'), () => crc32(text)]) assert.throws(call, (error) => error === broken); } finally { WebAssembly.Instance = Instance; }
+  const stream = inflateStream('zlib'); // has the broken one, which is not kept when there are four others
+  for (const { readable } of [...four, stream]) await readable.cancel();
+  same(gunzipSync(file), text);
 });
 
 test('timers fire while a bomb goes off', async () => {

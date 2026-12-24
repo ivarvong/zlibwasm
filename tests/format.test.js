@@ -99,7 +99,7 @@ test('dynamic blocks: counts, code-length codes and repeats', () => {
     for (const [value, n] of rest) bits.put(value, n);
     return bits;
   };
-  for (const [nlit, ndist] of [[287, 1], [288, 1], [257, 31], [257, 32]]) expect('corrupt', header(nlit, ndist, { 0: 1, 1: 1 }).put(0, 60).done(), 'raw', /too many length or distance codes/);
+  for (const [nlit, ndist] of [[287, 1], [288, 1], [257, 31], [257, 32], [287, 31], [288, 32]]) expect('corrupt', header(nlit, ndist, { 0: 1, 1: 1 }).put(0, 60).done(), 'raw', /too many length or distance codes/);
   expect('truncated', header(257, 1, {}).done());                   // no code at all: zlib reads on, and so do we,
   expect('corrupt', header(257, 1, {}).put(0, 300).done(), 'raw', /without an end code/); // until all 258 lengths turn out to be zero
   expect('corrupt', header(257, 1, { 0: 1 }).put(0, 300).done(), 'raw', /bad code-length code/);

@@ -342,14 +342,14 @@ test('where there is no Buffer, or another one than that of Node, the output is 
   }
 });
 
-test('a Buffer that is not that of Node gets no special treatment', async () => {
+test('a Buffer that is not that of Node gets no special treatment, and there may be none', async () => {
   class Other extends Uint8Array { static allocUnsafeSlow = Buffer.allocUnsafeSlow; subarray() { return assert.fail('subarray was called'); } }
   const given = /** @type {any} */ (globalThis), { Buffer: Real, process: ours } = given, plain = r.bytes(1e5), data = new Other(zlib.deflateSync(Buffer.concat([plain, plain])));
   let library;
-  for (const process of [undefined, { versions: {} }]) {
-    given.Buffer = Other;
+  for (const [i, [theirs, process]] of [[Other, undefined], [Other, { versions: {} }], [undefined, ours]].entries()) {
+    given.Buffer = theirs;
     given.process = process;
-    try { library = await anew(`other-${process}`); } finally { given.Buffer = Real; given.process = ours; }
+    try { library = await anew(`other-${i}`); } finally { given.Buffer = Real; given.process = ours; }
     same(library.inflateSync(data, 'zlib').output, Buffer.concat([plain, plain]));
     same(library.gunzipSync(new Other(zlib.gzipSync(plain))), plain);
     const inflater = new library.Inflater();

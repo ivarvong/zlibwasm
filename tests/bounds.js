@@ -68,7 +68,7 @@ const POLICY = {
   'step memory.fill': [[], [CLENS]],
 };
 
-const SIZE = { 'i32.load': 4, 'i32.load8_u': 1, 'i32.load16_u': 2, 'i64.load': 8, 'i64.load8_u': 1, 'i64.load32_u': 4, 'v128.load': 16, 'i32.store': 4, 'i32.store8': 1, 'i32.store16': 2, 'i64.store': 8, 'v128.store': 16 };
+const SIZE = { 'i32.load': 4, 'i32.load8_u': 1, 'i32.load8_s': 1, 'i32.load16_u': 2, 'i32.load16_s': 2, 'i64.load': 8, 'i64.load8_u': 1, 'i64.load16_u': 2, 'i64.load32_u': 4, 'v128.load': 16, 'i32.store': 4, 'i32.store8': 1, 'i32.store16': 2, 'i64.store': 8, 'v128.store': 16 };
 
 /** The module with its variable globals exported under their names. */
 export function open(module) {
@@ -80,11 +80,11 @@ const isList = Array.isArray, list = (...items) => Object.assign(items, { line: 
 
 /**
  * An Inflater on the checked module, its exports, and how many accesses were checked so far.
- * What this does not show: an access to the wrong place within a region that
+ * `wat` is there for those who try another source. What this does not show: an access to the wrong place within a region that
  * the instruction may touch. That is for the comparison with zlib to find.
  */
-export function boundsChecked(policy = POLICY) {
-  const tree = parse(expand(source)), module = open(tree[0]);
+export function boundsChecked(policy = POLICY, wat = source) {
+  const tree = parse(expand(wat)), module = open(tree[0]);
   /** the places checked, as "function instruction" @type {string[]} */ const places = [];
   const place = (fn, op) => { const name = `${fn} ${op}`, i = places.indexOf(name); return i < 0 ? places.push(name) - 1 : i; };
   const i32 = (n) => list('i32.const', String(n));

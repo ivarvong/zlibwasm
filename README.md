@@ -183,6 +183,7 @@ node tests/orders.js                                 # every order of reads, wri
 node tests/engines.js --seconds=60 --seed=1          # every compiler tier of V8; with --also=bun, of JavaScriptCore too
 node tests/exhaustive.js                             # every stream of whole small worlds, against a decoder written from the RFCs
 node tests/big.js                                    # streams of 9 GiB
+node tests/branches.js --md=branches.md              # every decision, each way: which test takes it, and how often
 node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
 ```
 

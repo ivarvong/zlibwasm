@@ -44,6 +44,13 @@ test('functions of the same type share it, and no others do', () => {
   assert.equal(hex('(module (func (param i32)) (func (param i32) (local i64)) (func (result i32) (i32.const 0)) (func (param i32) (result i32) (local.get 0)))').slice(0, 46), '010e03' + '60017f00' + '6000017f' + '60017f017f' + '0305' + '0400000102');
 });
 
+test('nothing at all, and a module with nothing in it', () => {
+  assert.equal(hex('(module)'), '');
+  assert.equal(hex('(module (func (param) (result) (local)))'), hex('(module (func))'));
+  assert.equal(expand(''), '');
+  assert.deepEqual([...parse('')], []);
+});
+
 test('memory of any size the engine takes, and every type', () => {
   assert.equal(hex('(module (import "a" "b" (func (param i32 i64 f32 f64 v128))))'), '0109' + '01' + '60057f7e7d7c7b00' + '0207' + '01' + '01610162' + '0000');
   assert.equal(hex('(module (memory 0 0))'), '0504' + '01' + '010000');
@@ -71,6 +78,7 @@ test('instructions and their immediates', () => {
     '(drop (i32x4.dot_i16x8_s (v128.const i64x2 0 0) (v128.const i64x2 0 0)))': `${`fd0c${'00'.repeat(16)}`.repeat(2)}fdba011a`,
   };
   for (const [code, bytes] of Object.entries(cases)) assert.equal(body(code), `${bytes}0b`, code);
+  for (const [as, plain] of [['+1.5', '1.5'], ['3.', '3'], ['15E-1', '1.5'], ['15e-1', '1.5'], ['1e+3', '1000'], ['-2', '-2.0']]) assert.equal(body(`(drop (f64.const ${as}))`), body(`(drop (f64.const ${plain}))`), as);
 });
 
 test('every instruction has the opcode and the natural alignment the specification gives it', () => {
@@ -100,22 +108,24 @@ test('an import, and exports of every kind, before and after what they name', ()
     (memory $bytes 1 2)
     (global $other (export "other") i64 (i64.const -5))
     (global $state (mut i32) (i32.const 1))
-    (func $run (param $n i32) (result i32) (call 1 (local.get 0) (global.get $other)) (call $twice (i32.add (local.get $n) (global.get $state))))
+    (func $run (export "once") (export "more") (param $n i32) (result i32) (call 1 (local.get 0) (global.get $other)) (call $twice (i32.add (local.get $n) (global.get $state))))
     (func $begin (global.set 1 (i32.const 20)))
     (start 3))`), { names: true }));
   assert.deepEqual(WebAssembly.Module.imports(module), [{ module: 'host', name: 'twice', kind: 'function' }, { module: 'host', name: 'seen', kind: 'function' }]);
   const seen = [], { exports } = new WebAssembly.Instance(module, { host: { twice: (n) => 2 * n, seen: (...args) => { seen.push(args); } } });
-  assert.deepEqual(Object.keys(exports), ['run', 'state', 'bytes', 'other']);
+  assert.deepEqual(Object.keys(exports), ['run', 'state', 'bytes', 'other', 'once', 'more']);
   assert.equal(exports.run(1), 42);
   assert.deepEqual([seen, exports.state.value, exports.other.value, exports.bytes.buffer.byteLength], [[[1, -5n]], 20, -5n, 65536]);
   // in the names, functions count from the imports on: 0 is twice, 2 is run and its local 0 is n
   const [names] = WebAssembly.Module.customSections(module, 'name');
+  assert.equal(new Uint8Array(names)[0], 1); // and the module itself has none
   assert(Buffer.from(names).toString('hex').includes('03' + '00' + '05' + Buffer.from('twice').toString('hex') + '02' + '03' + Buffer.from('run').toString('hex')));
   assert(Buffer.from(names).toString('hex').includes('02' + '08' + '02' + '02' + '01' + '0001' + '6e' + '0300'));
 });
 
 test('blocks, labels by name and by depth, shadowed labels', () => {
   assert.equal(body('(block $a (loop $b (br_if $a (i32.const 1)) (br $b)))'), '02400340' + '41010d01' + '0c00' + '0b0b0b');
+  assert.equal(body('(if (i32.const 1) (then (nop)))'), '4101' + '0440' + '01' + '0b0b');
   assert.equal(body('(block $a (block $a (br $a)) (br 0))'), '02400240' + '0c00' + '0b' + '0c00' + '0b0b');
   assert.equal(body('(block $a (block $b (br_table $a $b 2 (i32.const 0))))'), '02400240' + '41000e02010002' + '0b0b0b');
   assert.equal(body('(block $a (if $b (br_if $a (i32.const 1)) (then (br $b)) (else (br $a))))'), '0240' + '41010d00' + '0440' + '0c00' + '050c01' + '0b0b0b'); // the condition is outside
@@ -183,6 +193,20 @@ test('what it does not know is an error with a line number', () => {
     '(module (; a comment ;))': /unexpected ";"/,
     '\n(module) (module)': /^line 1: expected one \(module/,
     '(module func)': /expected a field, got func/,
+    '(module (func "$f"))': /expected a folded instruction, got a string/,
+    '(module (global))': /unknown type undefined/,
+    '(module (func (if)))': /expected a folded instruction, got undefined/,
+    '(module (func (if $a)))': /expected a folded instruction, got undefined/,
+    '(module (func (if (i32.const 1))))': /expected \(if condition/,
+    '(func)': /expected one \(module/,
+    '(module (func (call f)))': /unknown function f/,
+    '(module (memory "1"))': /expected an integer, got a string/,
+    '(module (memory +1))': /expected a number up to 65536, got \+1/,
+    '(module (func (br "0")))': /unknown label a string/,
+    '(module (func (f64.const "1")))': /expected a decimal number, got a string/,
+    '(module (import "a" "b"))': /only function imports/,
+    '(module (global i32 (i32.const 0)) (import "a" "b" (func)))': /imports must come first/,
+    '(module (func) (export "f" func))': /expected \(export/,
     '(module (memory 1) (memory 1))': /only one memory/,
     '(module (memory -1))': /expected a number up to 65536, got -1/,
     '(module (memory 65537))': /expected a number up to 65536/,
@@ -256,6 +280,7 @@ test('what it does not know is an error with a line number', () => {
 });
 
 test('strings are UTF-8, and escapes are bytes', () => {
+  assert.equal(hex('(module (memory (export "") 1) (data (i32.const 0) "" "a"))'), hex('(module (memory 1) (data (i32.const 0) "a"))').replace('0b07', '0704' + '01' + '000200' + '0b07'));
   assert.equal(hex(String.raw`(module (memory 1) (data (i32.const 0) "\t\n\r\"\'\\\00\fF"))`), hex('(module (memory 1) (data (i32.const 0) "\\09\\0a\\0d\\22\\27\\5c\\00\\ff"))'));
   assert.equal(hex('(module (memory 1) (data (i32.const 0) "\u{1f600}\\e9\\t\\\\"))'), hex('(module (memory 1) (data (i32.const 0) "\\f0\\9f\\98\\80\\e9\\09\\5c"))'));
 });
@@ -274,6 +299,7 @@ test('named constants', () => {
   })) assert.throws(() => constants(wrong), (e) => e instanceof WatError && message.test(e.message), wrong);
   for (const wrong of ['NOPE', 'A+', 'A+NOPE', 'A**2', 'offset=NOPE']) assert.throws(() => expand(`(@const A 1)\n(module\n (${wrong}))`), /^WatError: line 3: cannot evaluate/, wrong);
   assert.equal(constants('(@const A 0x20000001*0x10000001-0x20000001*0x10000000)').A, 0x20000001); // both products are beyond 2^53
+  assert.deepEqual({ ...constants('(@const LONG_2 1) ;;') }, { LONG_2: 1 });
   // What is not understood must never be skipped: the build goes through here first.
   assert.throws(() => expand('(module) ; (func)'), /^WatError: line 1: unexpected ";"/);
   assert.throws(() => expand('(@const A 1) (func (export "f"))'), /on a line of its own/);

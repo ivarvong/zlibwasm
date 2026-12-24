@@ -30,6 +30,11 @@ const HELPERS = `
   (func $state (param $st i32) (result i32) (local $at i32)
     (local.set $at (i32.add ${cell(PAIRS)} (i32.shl (i32.add (i32.mul (i32.load ${cell(0)}) (i32.const ${STATES})) (local.get $st)) (i32.const 2))))
     ${add('(local.get $at)', '(i32.const 1)')} (i32.store ${cell(0)} (local.get $st)) (local.get $st))
+  (func $arm (param $i i32) (param $most i32) (param $at i32) (result i32)
+    (local.set $at (i32.add (local.get $at) (i32.shl (select (local.get $i) (local.get $most) (i32.lt_u (local.get $i) (local.get $most))) (i32.const 2)))) ${add('(local.get $at)', '(i32.const 1)')} (local.get $i))
+  (global $says (mut i32) (i32.const 0))
+  (func $part (param $yes i32) (param $bit i32) (result i32) (if (local.get $yes) (then (global.set $says (i32.or (global.get $says) (local.get $bit))))) (local.get $yes))
+  (func $parts (param $yes i32) (param $at i32) (result i32) (local.set $at (i32.add (local.get $at) (global.get $says))) (global.set $says (i32.const 0)) ${add('(local.get $at)', '(i32.const 1)')} (local.get $yes))
   (export "state" (global $st)) (export "fixed" (global $fixed))`;
 
 /** The comparison `op`, that also counts at $at if $a is $b-1, $b or $b+1. */
@@ -42,30 +47,53 @@ const near = (op) => {
 
 const FREE = /^(local|global)\.|\.const$|^(block|loop|then|else|drop)$/;
 const COMPARES = /^i(32|64)\.(eqz|eq|ne|[lg][te]_[su])$/;
+/** The conditions that an i32.and or i32.or puts together; bits that are masked by a constant are not two of them. */
+const joins = (node) => isList(node) && (node[0] === 'i32.or' || (node[0] === 'i32.and' && node[2][0] !== 'i32.const'));
 const show = (node) => (isList(node) ? `(${node.map(show).join(' ')})` : String(node));
 
 function instrument() {
   const tree = parse(expand(source)), module = tree[0];
-  /** `near`: one of the three of a comparison, and not all of those are possible @type {{ name: string, ops: number, near: boolean }[]} */
+  // where each list starts in the source, as 'line:column', for the parser only knows lines
+  const starts = [...source.matchAll(/;;.*|"(?:[^"\\]|\\.)*"|\((?!@const)/g)].filter((m) => m[0] === '(').map((m) => { const before = source.lastIndexOf('\n', m.index); return m.index - before; });
+  let nth = 0;
+  (function number(node) { for (const x of node) if (isList(x)) { x.at = `${x.line}:${starts[nth++]}`; number(x); } })(tree);
+  /**
+   * `near`: not a path but one of the three of a comparison, or a combination of the parts of a condition, and not all of those are
+   * possible. A combination says what each part `says`, and what comes of it if they say other things.
+   * @type {{ name: string, ops: number, near: boolean, fn: string, at: string, what: string, code: string, says?: boolean[], answer?: (says: boolean[]) => boolean }[]}
+   */
   const probes = [], compares = new Set();
   let fn = '', here = -1; // the function and the counter that the code at hand belongs to
-  const like = (node, ...items) => Object.assign(items, { line: node.line });
-  const counter = (node, what, near) => probes.push({ name: `${fn}:${node.line} ${what} ${show(node).slice(0, 70)}`, ops: 0, near }) - 1;
-  const probe = (node, what) => {
-    here = counter(node, what, false);
+  const like = (node, ...items) => Object.assign(items, { line: node.line, at: node.at });
+  /** `of` is the condition that decides, whose place the counter gets */
+  const counter = (node, what, near, more, of = node) => probes.push({ name: `${fn}:${node.line} ${what} ${show(node).slice(0, 70)}`, ops: 0, near, fn, at: of.at, what, code: show(node), ...more }) - 1;
+  const probe = (node, what, of) => {
+    here = counter(node, what, false, {}, of);
     return parse(add(cell(PROBES + here), '(i32.const 1)'))[0];
   };
-  const answers = (node, cond) => {
-    const before = here, arms = [['then', probe(node, 'yes'), ['i32.const', '1']], ['else', probe(node, 'no'), ['i32.const', '0']]];
+  const answers = (node, cond, of) => {
+    const before = here, arms = [['then', probe(node, 'yes', of), ['i32.const', '1']], ['else', probe(node, 'no', of), ['i32.const', '0']]];
     here = before;
     return like(node, 'if', ['result', 'i32'], cond, ...arms);
   };
+  /** a condition of several parts, that also counts each combination of what they say */
+  const joined = (node) => {
+    let parts = 0;
+    const put = (n) => {
+      if (joins(n)) { const [a, b] = [put(n[1]), put(n[2])], or = n[0] === 'i32.or'; probes[here].ops++; return { code: like(n, n[0], a.code, b.code), answer: (says) => (or ? a.answer(says) || b.answer(says) : a.answer(says) && b.answer(says)) }; }
+      const i = parts++;
+      return { code: like(n, 'call', '$part', expression(n), ['i32.const', String(4 << i)]), answer: (says) => says[i] };
+    }, { code, answer } = put(node), at = probes.length;
+    for (let bits = 0; bits < 1 << parts; bits++) { const says = Array.from({ length: parts }, (_, i) => Boolean(bits >> i & 1)); counter(node, `with ${says.map((s) => (s ? 'yes' : 'no')).join(', ')}`, true, { says, answer }); }
+    return like(node, 'call', '$parts', code, ...parse(cell(PROBES + at)));
+  };
   const expression = (node, decided = false) => {
+    if (decided && joins(node)) return joined(node);
     if (!isList(node)) return node;
-    const [op, ...args] = node, out = args.map((x) => expression(x));
+    const [op, ...args] = node, out = args.map((x, i) => (op === 'select' && i === 2 && joins(x) ? joined(x) : expression(x)));
     if (/^(block|loop|if|br.*|return)$/.test(op)) throw new Error(`line ${node.line}: ${op} inside an expression`);
     if (!FREE.test(op)) probes[here].ops++;
-    if (op === 'select') return like(node, op, out[0], out[1], COMPARES.test(args[2][0]) ? out[2] : answers(node, out[2]));
+    if (op === 'select') return like(node, op, out[0], out[1], COMPARES.test(args[2][0]) ? out[2] : answers(node, out[2], args[2]));
     if (/^memory\./.test(op)) return like(node, 'call', op.replace('memory.', '$'), ...out);
     if (!COMPARES.test(op)) return like(node, op, ...out);
     let compared = like(node, op, ...out);
@@ -76,6 +104,8 @@ function instrument() {
     }
     return decided ? compared : answers(node, compared);
   };
+  /** the operand of a br_table, that also counts which arm it chooses */
+  const arm = (node, labels, value) => { const [first] = labels.map((label, i) => counter(node, `arm ${i} ${label}`, false)); return like(node, 'call', '$arm', value, ...parse(`(i32.const ${labels.length - 1}) ${cell(PROBES + first)}`)); };
   const statements = (nodes) => nodes.flatMap((node, i) => {
     if (!isList(node)) return [node]; // a label
     const [op, ...args] = node, after = () => (i < nodes.length - 1 ? [probe(node, 'after')] : []);
@@ -85,8 +115,9 @@ function instrument() {
     const last = op === 'if' ? 0 : args.length - 1, value = args[last] === undefined ? [] : [expression(args[last], op !== 'return')];
     probes[here].ops++;
     if (op === 'if') return [like(node, op, ...value, ['then', probe(args[0], 'then'), ...statements(args[1].slice(1))], ['else', probe(args[0], 'else'), ...statements(args[2]?.slice(1) ?? [])]), ...after()];
-    if (op === 'br_if') return [like(node, 'if', ...value, ['then', probe(node, 'taken'), ['br', args[0]]]), probe(node, 'not taken')];
-    if (op === 'br_table' && last === STATES) return [like(node, op, ...args.slice(0, last), ['call', '$state', ...value])];
+    if (op === 'br_if') return [like(node, 'if', ...value, ['then', probe(node, 'taken', args[1]), ['br', args[0]]]), probe(node, 'not taken', args[1])];
+    if (op === 'br_table' && last === STATES) return [like(node, op, ...args.slice(0, last), ['call', '$state', arm(node, args.slice(0, last), value[0])])];
+    if (op === 'br_table') return [like(node, op, ...args.slice(0, last), arm(node, args.slice(0, last), value[0]))];
     return [op === 'br' ? node : like(node, op, ...args.slice(0, last), ...value)];
   });
   for (const field of module) {
@@ -98,7 +129,7 @@ function instrument() {
   const memory = module.find((field) => field[0] === 'memory');
   memory.splice(-2, 2, String(c.PAGES + 1), String(c.PAGES + 1));
   module.push(...parse(HELPERS + [...compares].map(near).join('')));
-  return { module: new WebAssembly.Module(assemble(tree)), probes };
+  return { assembled: assemble(tree), probes };
 }
 
 /**
@@ -111,7 +142,10 @@ export const mostWork = (budget) => 90000 + 54 * budget;
 export const bucket = (n) => (n < 4 ? n : n < 8 ? 4 : n < 16 ? 5 : n < 32 ? 6 : n < 128 ? 7 : 8);
 
 /** The module with counters, and what each one counts, as "function:line what code". The lines are those of src/inflate.wat. */
-export const { module, probes } = instrument();
+export const { assembled, probes } = instrument();
+export const module = new WebAssembly.Module(assembled);
+/** where the counters are: behind the module's memory, first those of the states that follow each other */
+export const CELLS = { page: PAGE, pairs: PAIRS, first: PROBES, states: Object.fromEntries(Object.entries(c).filter(([name]) => name.startsWith('ST_'))) };
 
 const costly = Uint32Array.from(probes.flatMap(({ ops }, i) => (ops ? [i, ops] : [])));
 

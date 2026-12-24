@@ -1,9 +1,11 @@
 // Tests the tests: plants one small bug at a time and sees whether any test notices.
-//   node tests/mutate.js [--target=wat,js,asm] [--line=N] [--sample=N --seed=1] [--jobs=2]
-//                        [--out=FILE] [--again=FILE] [--tests=steps,format] [--id=ID [--show]] [--list]
-// wat is src/inflate.wat, js is lib/zlibwasm.js, asm is tools/wat.js. --out appends one
+//   node tests/mutate.js [--target=wat,js,entry,asm] [--decisions] [--line=N] [--sample=N --seed=1] [--jobs=2]
+//                        [--out=FILE] [--again=FILE] [--tests=steps,format] [--table=FILE] [--id=ID [--show]] [--list]
+// wat is src/inflate.wat, js is lib/zlibwasm.js, entry is lib/index.js, asm is tools/wat.js.
+// --decisions leaves out what is not about a decision. --out appends one
 // line of JSON per mutant and skips those that are in there already, so a run can go on
 // later; --again runs only what survived in such a file, --tests only these test files;
+// --table is what tests/branches.js wrote with --json: then a line of the JavaScript meets only the tests that get there;
 // --id runs a single mutant, and --show leaves its files in place and says where.
 //
 // A mutant of the .wat meets the first streams of random.test.js in a process that stays,
@@ -24,6 +26,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { assemble, expand, parse } from '../tools/wat.js';
 import { EQUIVALENT } from './equivalent.js';
+import { cases, decisions, parse as parseJavaScript } from './javascript.js';
 import { random } from './streams.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -31,11 +34,12 @@ const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${n
 
 // The test files that can notice a mutant, quickest first. package.test.js would notice
 // every change to the size of the module, by the number in the README, and some to the
-// types where there is a TypeScript. That is no merit.
-const SKIP = 'numbers in the README|types in lib/';
+// types where there is a TypeScript. And where a path is gone, corpus.test.js says so without asking what for. That is no merit.
+const SKIP = 'numbers in the README|types in lib/|the corpus takes every path';
 const TARGETS = {
-  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'package', 'tables', 'module', 'checksums', 'states', 'rfc', 'random'] },
+  wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'checksums', 'states', 'rfc', 'module', 'tables', 'random'] },
   js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'orders', 'streams', 'work', 'module'] },
+  entry: { file: 'lib/index.js', mutants: jsMutants, tests: ['streams', 'package', 'callers'] },
   asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'] },
 };
 const LIMIT = 45_000, QUICK_LIMIT = 30_000; // ms, far more than they take, also on a busy machine
@@ -43,7 +47,7 @@ const MOST = 2 ** 30; // bytes of memory; the tests stay below a third of it
 
 // ---- what to change in the .wat --------------------------------------------------
 
-/** [name of the change, start, end, new text] for one place in the source, with the function it is in */
+/** [function, name of the change, start, end, new text, whether a decision may come out otherwise] for one place in the source */
 function* watMutants(text) {
   // like parse() of tools/wat.js, but every node knows where it stands
   const top = { items: [] }, stack = [top];
@@ -55,10 +59,12 @@ function* watMutants(text) {
     if (all === '(') stack.push(Object.assign(node, { items: [], text: undefined }));
   }
   const is = (list) => (list.items ? list.items[0]?.text : undefined), code = (node) => text.slice(node.at, node.end);
-  function* visit(node, where) {
+  function* visit(node, where, inside = false) {
     if (!node.items) return;
     const op = is(node), [first, a, b, c] = node.items, args = node.items.filter((x) => x.items);
-    const change = (name, to, from = node) => [where, name, from.at, from.end, to];
+    const condition = op === 'br_if' ? b : op === 'if' ? args.find((x) => is(x) !== 'result') : op === 'select' ? c : undefined;
+    const compares = /^i(32|64)\.(eqz|eq|ne|[lg][te]_[su])$/.test(op), decides = inside || compares || /^(br|br_table|return)$/.test(op);
+    const change = (name, to, from = node) => [where, name, from.at, from.end, to, decides || from === condition];
     if (op === 'func') where = a.items ? code(a.items[1]).slice(1, -1) : a.text.slice(1);
     if (op === '@const') for (const by of /^[A-Z]+_|^(DONE|NEED|MORE|ZLIB|GZIP|RAW)$/.test(a.text) ? ['+1'] : ['+1', '-1', '+16', '-16']) yield change(by, b.text + by, b);
     if (op === 'data') for (const { 0: byte, index } of b.text.matchAll(/\\[0-9a-f]{2}/g)) yield [where, 'byte', b.at + index, b.at + index + 3, `\\${(parseInt(byte.slice(1), 16) ^ 1).toString(16).padStart(2, '0')}`];
@@ -71,17 +77,18 @@ function* watMutants(text) {
     if (/^(add|and|or|xor)$/.test(sort)) yield change('right only', code(b));
     if (/^(sub|shl|shr_[su]|rem_u)$/.test(sort)) yield change('swapped', `(${op} ${code(b)} ${code(a)})`);
     if (sort === 'eqz') yield change('not eqz', `(${type}.ne ${code(a)} (${type}.const 0))`);
-    const condition = op === 'br_if' ? b : op === 'if' ? args.find((x) => is(x) !== 'result') : op === 'select' ? c : undefined;
-    if (condition) { yield change('never', `(i32.and ${code(condition)} (i32.const 0))`, condition); yield change('always', `(i32.or ${code(condition)} (i32.const 1))`, condition); }
-    if (op === 'br' || op === 'call' || /^(local|global)\.set$|store|^memory\.(copy|fill)$/.test(op)) yield change('removed', '(nop)');
+    const answer = condition ?? (compares && !inside ? node : undefined); // a comparison may also serve as a number
+    if (answer) for (const [name, to] of [['never', `(i32.and ${code(answer)} (i32.const 0))`], ['always', `(i32.or ${code(answer)} (i32.const 1))`], ['inverted', `(i32.eqz ${code(answer)})`]]) yield change(name, to, answer);
+    if (op === 'br_table') { const arms = node.items.filter((x) => x.text?.[0] === '$'); for (const [i, arm] of arms.entries()) { const other = (x) => x.text !== arm.text; for (const to of [arms.slice(0, i).findLast(other), arms.slice(i).find(other)]) if (to) yield change(to.text, to.text, arm); } }
+    if (op === 'return' || op === 'br' || op === 'call' || /^(local|global)\.set$|store|^memory\.(copy|fill)$/.test(op)) yield change('removed', '(nop)');
     if (op === 'local.tee') yield change('not kept', code(b));
-    for (const x of node.items) yield* visit(x, where);
+    for (const x of node.items) yield* visit(x, where, x === condition || op !== 'call' && (inside || compares));
   }
   yield* visit(top, '');
 }
 // Alignment is a hint that changes nothing but speed, so it is left alone.
 const OTHER = Object.fromEntries(Object.entries({
-  'i32.eq': 'ne', 'i32.ne': 'eq', 'i64.eq': 'ne', 'i64.ne': 'eq', 'i32.eqz': '', 'i64.eqz': '',
+  'i32.eq': 'ne le_u ge_u', 'i32.ne': 'eq lt_u gt_u', 'i64.eq': 'ne', 'i64.ne': 'eq', 'i32.eqz': '', 'i64.eqz': '',
   'i32.lt_u': 'le_u lt_s ge_u', 'i32.le_u': 'lt_u le_s gt_u', 'i32.gt_u': 'ge_u gt_s le_u', 'i32.ge_u': 'gt_u ge_s lt_u', 'i32.lt_s': 'le_s lt_u ge_s', 'i32.le_s': 'lt_s le_u gt_s',
   'i64.lt_u': 'le_u lt_s ge_u', 'i32.add': 'sub', 'i32.sub': 'add', 'i64.add': 'sub', 'i64.sub': 'add', 'i32.mul': 'add', 'i32.rem_u': 'rem_s div_u',
   'i32.and': 'or', 'i64.and': 'or', 'i32.or': 'and xor add', 'i64.or': 'and xor add', 'i32.xor': 'or and', 'i64.xor': 'or and', 'v128.xor': 'or and', 'v128.and': 'or',
@@ -91,11 +98,40 @@ const OTHER = Object.fromEntries(Object.entries({
 
 // ---- what to change in JavaScript ------------------------------------------------
 
-// There is no parser at hand, so this goes by tokens. What does not parse in the end is "invalid".
+// By tokens, whatever they are for; what does not parse in the end is "invalid". And the decisions, each of them turned round.
 const SWAPS = { '<': '<= >=', '<=': '< >', '>': '>= <=', '>=': '> <', '===': '!==', '!==': '===', '&&': '||', '||': '&&', '??': '|| &&', '+': '-', '-': '+', '*': '/', '/': '*', '%': '*', '**': '*', '&': '|', '|': '&', '^': '|', '<<': '>>', '>>': '<<', '>>>': '>>', '>>>=': '>>=',
   '>>=': '<<=', '+=': '-= =', '-=': '+= =', '^=': '|= =', '|=': '&= =', '??=': '=', '++': '--', '--': '++', '?.': '.', true: 'false', false: 'true', continue: 'break', break: 'continue', min: 'max', max: 'min', floor: 'ceil', some: 'every', Infinity: '0', slice: 'subarray', subarray: 'slice', yield: 'void', shift: 'pop', pop: 'shift' };
 
 function* jsMutants(text) {
+  const all = decisions(text), conditions = all.filter(({ parts }) => parts).map(({ node }) => node);
+  // both kinds say in which function or class they are, and mean the last one that begins ahead of them
+  const places = [...text.matchAll(/^ *(?:export )?(?:async )?(?:function|class) (\w+)/gm)], place = (at) => places.findLast(({ index }) => index <= at)?.[1] ?? '';
+  for (const [, name, at, ...more] of decisive(text, all)) yield [place(at), name, at, ...more];
+  for (const mutant of byToken(text)) yield [...mutant, conditions.some(({ start, end }) => start <= mutant[2] && mutant[3] <= end) || ['no await', '.', '||', '&&', '=', 'min', 'max', 'break', 'continue'].includes(mutant[1])];
+}
+
+/** What tests/branches.js has a line for, going wrong. */
+function* decisive(text, all) {
+  const code = (n) => text.slice(n.start, n.end), empty = '{ /* nothing */ }';
+  for (const { kind, node, parts } of all) {
+    const change = (name, to, { start, end } = node) => ['', name, start, end, to, true];
+    if (parts) for (const part of parts.length > 1 ? [node, ...parts] : [node]) for (const [name, to] of [['always', `(${code(part)}, true)`], ['never', `(${code(part)}, false)`], ['inverted', `!(${code(part)})`]]) yield change(name, to, part);
+    if (kind === 'loop') { yield change('no round', ';'); yield change('one round', `{ ${code(node.body)} break; }`, node.body); }
+    if (kind === 'default') yield change('no default', code(node.left));
+    if (kind === 'nullish' && node.type === 'logical') { yield change('left only', code(node.left)); yield change('right only', `(${code(node.right)})`); }
+    if (kind === 'least') { yield change('first', `(${code(node.args[0])})`); yield change('second', `(${code(node.args[1])})`); }
+    if (kind === 'try' && node.handler) { if (node.handler.kids.length) yield change('catch nothing', empty, node.handler); yield change('no catch', `{ throw ${text.slice(node.body.end, node.handler.start).match(/\w+(?=\))/)?.[0] ?? 'new Error()'}; }`, node.handler); }
+    if (kind === 'try' && node.after) { yield change('no finally', empty, node.after); yield change('only finally', empty, node.body); }
+  }
+  const visit = function* (node) {
+    if (/^(return|throw|break|continue)$/.test(node.type)) yield ['', 'removed', node.start, node.end - (text[node.end - 1] === ';' ? 1 : 0), '', true];
+    if (node.type === 'regexp') { const [, source, flags] = /^\/(.*)\/(\w*)$/s.exec(code(node)); for (const [what, one] of cases(source)) yield ['', what, node.start, node.end, `/${one || '(?:)'}/${flags}`, true]; }
+    for (const kid of node.kids) yield* visit(kid);
+  };
+  yield* visit(parseJavaScript(text));
+}
+
+function* byToken(text) {
   const tokens = [];
   for (const m of text.matchAll(/\s+|\/\/.*|\/\*[^]*?\*\/|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:e\d+)?)n?|#?[\w$]+|[<>=!*&|?]+=|>>>|=>|\.\.\.|\+\+|--|\*\*|&&|\|\||\?\?|\?\.|<<|>>|[+\-^%]=|\/(?![*\/])(?:[^\/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*|./g)) {
     let all = m[0];
@@ -129,12 +165,13 @@ function* jsMutants(text) {
 
 /** All mutants of a target, in the order of the source. An id is target:line:column:change. */
 function mutants(target) {
-  const { file, mutants } = TARGETS[target], text = read(file), found = new Map(), starts = [0, ...Array.from(text.matchAll(/\n/g), (m) => m.index + 1)];
+  const { file, mutants } = TARGETS[target], text = read(file), found = new Map(), names = new Map(), starts = [0, ...Array.from(text.matchAll(/\n/g), (m) => m.index + 1)];
   const one = (s) => s.replace(/\s+/g, ' ').trim();
-  for (const [where, change, at, end, to] of mutants(text)) {
+  for (const [where, change, at, end, to, decides] of mutants(text)) {
     if (text.slice(at, end) === to || found.has(`${at} ${end} ${to}`)) continue;
-    const line = starts.findLastIndex((start) => start <= at) + 1;
-    found.set(`${at} ${end} ${to}`, { id: `${target}:${line}:${at - starts[line - 1] + 1}:${change.replaceAll(' ', '-')}`, target, line, where, from: one(text.slice(at, end)).slice(0, 160), to: one(to).slice(0, 160), source: one(text.slice(starts[line - 1], starts[line])), text: () => text.slice(0, at) + to + text.slice(end) });
+    const line = starts.findLastIndex((start) => start <= at) + 1, name = `${target}:${line}:${at - starts[line - 1] + 1}:${change.replaceAll(/\s+/g, '-')}`, before = names.get(name) ?? 0;
+    names.set(name, before + 1); // a condition and its first part start at the same place
+    found.set(`${at} ${end} ${to}`, { id: before ? `${name}~${before + 1}` : name, target, line, where, decides: Boolean(decides), from: one(text.slice(at, end)).slice(0, 160), to: one(to).slice(0, 160), source: one(text.slice(starts[line - 1], starts[line])), before: one(text.slice(starts[line - 2] ?? 0, starts[line - 1])), text: () => text.slice(0, at) + to + text.slice(end) });
   }
   return [...found.values()];
 }
@@ -142,7 +179,7 @@ function mutants(target) {
 /** The files of a mutant, or why there are none: 'invalid' or 'same'. */
 function files(target, text) {
   if (target !== 'wat') {
-    try { new Function(text.replace(/^export (?=\w)/gm, '')); } catch { return 'invalid'; }
+    try { new Function(text.replace(/^import .*|^export \{.*|^export (?=\w)/gm, '')); } catch { return 'invalid'; }
     return { [TARGETS[target].file]: text };
   }
   let wasm;
@@ -162,9 +199,9 @@ function fuelled(text, fuel) {
   return assemble(tree);
 }
 
-/** In a process of its own: the first streams of random.test.js, and some checksums. They take 3 million rounds of loops. */
+/** In a process of its own: the first streams of random.test.js, the corpus, and some checksums. They take 3 million rounds of loops. */
 async function killer() {
-  const { Inflater } = await import('../lib/index.js'), { check } = await import('./check.js'), { randomCase } = await import('./streams.js');
+  const { Inflater } = await import('../lib/index.js'), { check } = await import('./check.js'), { judge, read: inputs } = await import('./evolve.js'), corpus = inputs(read('tests/corpus.txt')), { randomCase } = await import('./streams.js');
   const noise = random(9).bytes(9000), slow = (data) => { let a = 1, b = 0; for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const lengths = [0, 1, 7, 8, 9, 31, 32, 33, 599, 600, 601, 900, 2352, 2400, 5551, 5552, 5553, 8999], sums = lengths.map((n) => [n, zlib.crc32(noise.subarray(0, n)), slow(noise.subarray(0, n))]);
   process.on('message', (text) => {
@@ -173,6 +210,10 @@ async function killer() {
       inflater.push(noise);
       for (const [n, crc, adler] of sums) if (exports.crc32(0, inflater.unread.byteOffset, n) >>> 0 !== crc || exports.adler32(1, inflater.unread.byteOffset, n) >>> 0 !== adler) throw new Error('checksum');
       for (let i = 0; i < 100; i++) check(r, inflater, randomCase(r));
+      for (const input of corpus) judge(input, inflater, inflater, random(1));
+      inflater.reset();
+      inflater.push(noise);
+      if ([exports.commit(65537 - 9000), exports.skip(9001), exports.start(3, 0, 0, 0), inflater.unread.length, exports.commit(0), exports.skip(1), inflater.push(new Uint8Array(65536)), inflater.unread.length].join() !== '-60,-60,-60,9000,0,0,56537,65536') throw new Error('a call that cannot be, or its edge');
       process.send(null);
     } catch (error) { process.send(String(error.message).slice(0, 200)); }
   });
@@ -180,7 +221,7 @@ async function killer() {
 }
 
 /** Why nobody can notice this mutant, if that is known. */
-const excuse = ({ target, where, id, from, source }) => EQUIVALENT[target].find(([places, change, text]) => places.test(where) && change.test(id.split(':')[3]) && text.test(`${from} in ${source}`))?.[3];
+const excuse = ({ target, where, id, from, source, before }) => EQUIVALENT[target]?.find(([places, change, text]) => places.test(where) && change.test(id.split(':')[3].replace(/~\d+$/, '')) && text.test(`${from} in ${source}${text.source.includes(' after ') ? ` after ${before}` : ''}`))?.[3];
 
 class Slot {
   constructor() {
@@ -216,15 +257,17 @@ class Slot {
   }
 
   /** @returns {Promise<{ verdict: string, by?: string }>} */
-  async run(mutant, tests) {
-    const { target } = mutant, changed = files(target, mutant.text());
+  async run(mutant, tests, there) {
+    const { target, line } = mutant, changed = files(target, mutant.text());
     if (typeof changed === 'string') return { verdict: changed };
-    const quick = target === 'wat' && !option('again') ? await this.quick(mutant.text()) : undefined;
-    if (quick) return { verdict: 'killed', by: `quick: ${quick}` };
+    if (target === 'wat' && !option('again') && !mutant.late) {
+      const quick = await this.quick(mutant.text());
+      return quick ? { verdict: 'killed', by: `quick: ${quick}` } : { verdict: 'later' };
+    }
     const write = (all) => { for (const [file, content] of Object.entries(all)) fs.writeFileSync(path.join(this.dir, file), content); };
     write(changed);
     try {
-      for (const name of tests ?? TARGETS[target].tests) { const failed = await this.test(name); if (failed) return { verdict: 'killed', by: `${name}: ${failed}` }; }
+      for (const name of tests ?? TARGETS[target].tests.filter((name) => there(target, line)?.has(name) ?? true)) { const failed = await this.test(name); if (failed) return { verdict: 'killed', by: `${name}: ${failed}` }; }
       const reason = excuse(mutant);
       return reason && !tests ? { verdict: 'excused', by: reason } : { verdict: 'survived' };
     } finally { if (!process.argv.includes('--show')) write(Object.fromEntries(Object.keys(changed).map((f) => [f, fs.readFileSync(path.join(root, f))]))); }
@@ -233,29 +276,40 @@ class Slot {
 
 async function main() {
   const lines = (file) => (file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-  const id = option('id'), line = option('line'), out = option('out'), again = option('again'), tests = option('tests')?.split(',').filter(Boolean);
-  const targets = (id ? id.split(':')[0] : option('target', 'wat,js,asm')).split(','), done = new Set(lines(out).map((m) => m.id)), survived = again && new Set(lines(again).filter((m) => m.verdict === 'survived').map((m) => m.id));
-  let todo = targets.flatMap(mutants).filter((m) => (!id || m.id === id) && (!line || m.line === Number(line)) && (!survived || survived.has(m.id)));
+  const id = option('id'), line = option('line'), out = option('out'), again = option('again'), tests = option('tests')?.split(',').filter(Boolean), decisions = process.argv.includes('--decisions');
+  const targets = (id ? id.split(':')[0] : option('target', 'wat,js,entry,asm')).split(','), done = new Set(lines(out).map((m) => m.id)), survived = again && new Set(lines(again).filter((m) => m.verdict === 'survived').map((m) => m.id));
+  /** the test files that get to this line of the JavaScript, if it has a decision that says so */
+  const lineage = new Map();
+  for (const { file, id, tests: by } of option('table') ? JSON.parse(fs.readFileSync(option('table'), 'utf8')) : []) { const key = `${file}:${id.split(':')[0]}`; lineage.set(key, new Set([...lineage.get(key) ?? [], ...by])); }
+  const there = (target, line) => (target === 'wat' ? undefined : lineage.get(`${TARGETS[target].file}:${line}`));
+  let todo = targets.flatMap(mutants).filter((m) => (!id || m.id === id) && (!line || m.line === Number(line)) && (!decisions || m.decides) && (!survived || survived.has(m.id)));
   if (option('sample')) todo = random(Number(option('seed', 1))).sample(todo, Number(option('sample'))); // in random order, so what is done of it is a sample too
   todo = todo.filter((m) => !done.has(m.id));
   const print = ({ id, where, from, to }) => console.log(`${id}  ${where}  ${from}  ->  ${to || '(nothing)'}`);
   if (process.argv.includes('--list')) return todo.forEach(print);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(1));
-  const count = {}, total = todo.length;
+  const count = {}, total = todo.length, wide = new Map();
   const sound = new Slot(); // what fails without a mutant would seem to notice every one
   for (const name of new Set(targets.flatMap((target) => tests ?? TARGETS[target].tests))) { const failed = await sound.test(name); if (failed) throw new Error(`${name}.test.js fails as it is: ${failed}`); }
+  const quick = targets.includes('wat') && await sound.quick(read(TARGETS.wat.file));
+  if (quick) throw new Error(`the quick streams fail as it is: ${quick}`);
   sound.close();
   await Promise.all(Array.from({ length: Math.min(Number(option('jobs', 2)), total) }, async () => {
     const slot = new Slot();
     for (let mutant; (mutant = todo.shift());) {
-      const { text, ...about } = mutant, result = await slot.run(mutant, tests), c = count[mutant.target] ??= { killed: 0, survived: 0, excused: 0, invalid: 0, same: 0 };
+      const { text, late, ...about } = mutant, result = await slot.run(mutant, tests, there);
+      if (result.verdict === 'later') { todo.push({ ...mutant, late: true }); continue; } // first those that take no time
+      const c = count[mutant.target] ??= { killed: 0, survived: 0, excused: 0, invalid: 0, same: 0 };
       c[result.verdict]++;
+      if (result.verdict === 'killed' && excuse(mutant)) wide.set(excuse(mutant), mutant.id);
       if (out) fs.appendFileSync(out, `${JSON.stringify({ ...about, ...result })}\n`);
       if (result.verdict === 'survived' || id) { print(mutant); if (id) console.log(result, process.argv.includes('--show') ? slot.dir : ''); }
     }
     slot.close();
   }));
+  for (const [reason, id] of wide) console.log(`tests/equivalent.js excuses ${id} as well, which was noticed: ${reason}`);
   for (const [target, c] of Object.entries(count)) console.log(`${target}: ${JSON.stringify(c)}, ${(100 * c.killed / (c.killed + c.survived)).toFixed(1)} % noticed`);
 }
 
-await (process.argv.includes('--killer') ? killer() : main());
+export { mutants };
+if (process.argv[1] === fileURLToPath(import.meta.url)) await (process.argv.includes('--killer') ? killer() : main());

@@ -39,6 +39,7 @@ test('what is wrong with an argument, and which one', () => {
     [() => gunzipSync(file, 5), TypeError, 'options must be an object, got 5'],
     [() => inflateSync(data, 'zlib', []), TypeError, 'options must be a plain object'],
     [() => inflateSync(data, 'zlib', { limit: 1 }), TypeError, 'unknown option limit, expected offset, maxOutput, expectedSize'],
+    [() => inflateSync(data, 'zlib', { offset: 0, maxOutput: 9, limit: 1 }), TypeError, 'unknown option limit, expected offset, maxOutput, expectedSize'],
     [() => gunzipSync(file, { offset: 1 }), TypeError, 'unknown option offset, expected maxOutput'],
     [() => inflateStream('zlib', { offset: 1 }), TypeError, 'unknown option offset, expected maxOutput, expectedSize, onTrailing'],
     [() => gunzipStream({ expectedSize: 1 }), TypeError, 'unknown option expectedSize, expected maxOutput'],
