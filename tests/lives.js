@@ -10,6 +10,16 @@ const none = Buffer.alloc(0), bomb = compress(random(1), Buffer.alloc(5e6, 'a bo
 // four streams to tell four inflaters apart by
 const apart = Array.from({ length: 4 }, (_, i) => { const plain = Buffer.alloc(150000, `${i} `); return { plain, data: compress(random(2), plain, 'zlib') }; });
 const sum = (list) => list.reduce((a, b) => a + b, 0);
+// Not so in workerd without its flag typescript_implemented_streams: there a writer that lets go takes the writes with it that still wait, and
+// `pipeTo` heeds no signal while it waits for its source. What nobody passes on, no stream can be asked for.
+const sound = await (async () => {
+  let writes = 0;
+  const writer = new WritableStream({ write: () => { writes++; return null; } }).getWriter();
+  for (let i = 0; i < 2; i++) writer.write(i).catch(() => {});
+  writer.releaseLock();
+  for (let i = 0; i < 50; i++) await null;
+  return writes === 2;
+})();
 export const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 // ---- what must come out ------------------------------------------------------
@@ -157,7 +167,7 @@ export async function life(seed) {
       const writing = track('write', writer.write(chunk), { upTo, settled: (p) => { Object.assign(p, { received, asked }); ruin(); } });
       written.push(promises.at(-1));
       if (patient) await Promise.race([writing.catch(() => {}), new Promise((resolve) => { stop.push(resolve); })]);
-      if (d(9) === 0) { writer.releaseLock(); promises.at(-1).released = true; writer = stream.writable.getWriter(); track('writer.closed', writer.closed); }
+      if (d(9) === 0 && (sound || written.slice(0, -1).every((p) => p.state !== 'pending'))) { writer.releaseLock(); promises.at(-1).released = true; writer = stream.writable.getWriter(); track('writer.closed', writer.closed); }
     }
     const closing = track('close', writer.close());
     if (abortAt > pieces.length) await abort().catch(() => {}); else await Promise.race([closing.catch(() => {}), new Promise((resolve) => { stop.push(resolve); })]);
@@ -169,7 +179,7 @@ export async function life(seed) {
     let at = 0;
     const from = new ReadableStream({ async pull(c) {
       await pause(d);
-      if (at === abortAt) { brokenOff = true; if (d(2)) { control.abort(giveUp(new Error('signal'))); return; } c.error(giveUp(new Error('source'))); return; }
+      if (at === abortAt) { brokenOff = true; if (d(2) && sound) { control.abort(giveUp(new Error('signal'))); return; } c.error(giveUp(new Error('source'))); return; }
       if (at < pieces.length) c.enqueue(wrap(d, pieces[at++]).chunk); else c.close();
     } }, { highWaterMark: d(3) });
     track('pipeTo', from.pipeTo(stream.writable, { signal: control.signal }));
@@ -264,7 +274,7 @@ export async function life(seed) {
       assert.equal(error.code, whole.code);
       assert(whole.kind !== 'done');
       if (!left && how !== 'tee') assert.equal(all.length, whole.output.length, 'the error came before all of the output');
-    } else assert(given.some((g) => g === error || g === error.name || (how === 'tee' && error.includes?.(g))), `an error from nowhere: ${error?.stack ?? error}`);
+    } else assert(given.some((g) => g === error || g === error.name || (how === 'tee' && (error.errors ?? error).includes?.(g))), `an error from nowhere: ${error?.stack ?? error}`);
   }
   // `onTrailing` is called when the stream is over, so nothing that happens then or later can spoil it
   if (got.length) assert.equal(result.state, 'fulfilled', `onTrailing was called, and yet the result is ${result.error?.stack ?? result.error}`);
@@ -306,7 +316,7 @@ function firstBad(fate, ends) {
 /** `n` lives at once, on the same few inflaters. Then four must be idle again, and be four different ones. */
 export async function lives(seed, n, count = {}) {
   const { Instance } = WebAssembly, unhandled = [], notice = (error) => unhandled.push(error);
-  process.on('unhandledRejection', notice);
+  process.on?.('unhandledRejection', notice); // missing in workerd with an early compatibility date
   try {
     const many = await Promise.allSettled(Array.from({ length: n }, (_, i) => life(seed * 1000 + i)));
     many.forEach(({ reason, value }, i) => { if (reason) throw new Error(`group ${seed} (${n} at once), life ${seed * 1000 + i}: ${reason.message}`, { cause: reason }); count[value] = (count[value] ?? 0) + 1; });
@@ -321,6 +331,6 @@ export async function lives(seed, n, count = {}) {
     assert.equal(made, 0, `after ${n} streams ${4 - made} inflaters are idle`);
     const outputs = await Promise.all(four.map(async (s, i) => { const parts = []; new Blob([apart[i].data]).stream().pipeTo(s.writable); for await (const chunk of s.readable) { parts.push(chunk); await turn(); } return Buffer.concat(parts); }));
     outputs.forEach((o, i) => assert(o.equals(apart[i].plain), 'two streams share an inflater'));
-  } finally { WebAssembly.Instance = Instance; process.off('unhandledRejection', notice); }
+  } finally { WebAssembly.Instance = Instance; process.off?.('unhandledRejection', notice); }
   return count;
 }

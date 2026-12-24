@@ -99,6 +99,7 @@ The comparison with zlib finds much, but not what zlib and the author of the tes
 - **Does a stream leave anything behind?** `tests/states.js` makes random calls on a used inflater and on a new one, with the memory in between overwritten. Nobody may see a difference.
 - **How much work can input cause?** `tests/probes.js` counts operations, so the bound of a step is a test and not a benchmark. `tests/rounds.test.js` does the opposite: it fails if a fast path is no longer taken.
 - **Do the streams keep their word?** `tests/lives.js` reads, writes, aborts, cancels and reuses chunks in any order, and compares with a model. `tests/orders.js` leaves nothing to luck: it tries every order of a few events, at every microtask, on a build with tiny steps, and what comes of each must be what comes of some order in which they happen one by one.
+- **And in a Worker?** `tests/workerd.js` runs tests and fuzzers inside workerd, where the web streams are another implementation, and `tests/workerd-requests.js` sends requests whose clients dawdle or hang up. Both need a workerd; with its path in `WORKERD`, `node --test` runs a sample too.
 - **Is the binary what the source says, everywhere?** `tests/disassemble.js` reads both without the assembler's help. `tests/engines.js` compares compilers.
 - **Would the tests notice?** `tests/mutate.js` plants bugs in the source, the wrapper and the assembler. `tests/equivalent.js` lists those that nobody can notice, with the reason.
 

@@ -109,7 +109,7 @@ test('allocates for the output, not for the input or for what a header claims', 
 function allocations(run) {
   crc32(new Uint8Array(0)); // the first call of all makes an instance
   const real = Object.getOwnPropertyDescriptor(globalThis, 'Uint8Array'), { allocUnsafeSlow } = Buffer, sizes = [];
-  Buffer.allocUnsafeSlow = (size) => { sizes.push(size); return allocUnsafeSlow(size); };
+  Buffer.allocUnsafeSlow = (size) => { const before = sizes.length, made = allocUnsafeSlow(size); sizes.splice(before, Infinity, size); return made; }; // that of workerd makes a Uint8Array
   globalThis.Uint8Array = class extends real.value { constructor(...args) { super(...args); if (typeof args[0] === 'number') sizes.push(args[0]); } };
   try { return { result: run(), sizes, all: sizes.reduce((a, b) => a + b, 0) }; } finally { Object.defineProperty(globalThis, 'Uint8Array', real); Buffer.allocUnsafeSlow = allocUnsafeSlow; }
 }
@@ -175,7 +175,7 @@ test('a small stream does not pay for what lies behind it', () => {
 
 test('many small members do not cost more memory than their output', () => {
   // each is a step of its own, and an array for each would be 100 times the output
-  const member = zlib.gzipSync('x'), { result, sizes, all } = allocations(() => gunzipSync(Buffer.alloc(member.length * 300000, member)));
+  const member = zlib.gzipSync('x'), file = Buffer.alloc(member.length * 300000, member), { result, sizes, all } = allocations(() => gunzipSync(file));
   assert.equal(result.length, 300000);
   assert(all <= 4 * 300000 && sizes.length < 50, `${all} bytes were allocated, in ${sizes.length} arrays`);
 });

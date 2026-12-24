@@ -131,9 +131,15 @@ console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43
 Anywhere with WebAssembly SIMD, on little-endian machines, which is nearly all of them (not IBM Z). The package has two entries, and bundlers pick the right one by themselves:
 
 - **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. A page with a Content-Security-Policy needs `'wasm-unsafe-eval'`. The module is compiled synchronously; Chromium before mid-2023 allows that for more than 4 KB only in a worker.
-- **Cloudflare Workers** (the `workerd` condition): the `.wasm` file is imported, because a Worker may not compile one at run time.
+- **Cloudflare Workers** (the `workerd` condition): the `.wasm` file is imported, because a Worker may not compile one while it handles a request. It needs no `nodejs_compat`. The streams need compatibility date 2022-11-30 or later, or the flag `streams_enable_constructors`.
 
-What has been tested: Node 22 and 24, with the full suite and the fuzzer, and Bun 1.4 with the suite. What has not: any browser, Deno, and workerd itself, whose rules are only imitated in a test.
+What has been tested: Node 22 and 24, with the full suite and the fuzzer, and Bun 1.4 with the suite. And workerd of December 2026, the open-source engine of Workers, with compatibility dates from 2022 to 2026: the suite but for what needs Node's own processes, the fuzzers, and thousands of requests at once. What has not: any browser, Deno, and Cloudflare's network itself.
+
+Three things to know in a Worker:
+
+- **Memory.** An isolate has 128 MiB, and each inflater counts for its 192 KiB from the start. With some 650 streams open at once that is used up, and the runtime then ends every request in the isolate. A client that sends the start of a stream and falls silent keeps one open.
+- **Time limits.** While the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set. `reader.cancel()` and `writer.abort()` always work.
+- **A stream belongs to the request that made it**, as promises do there. Don't keep one for the next request. An `Inflater` belongs to nobody, and in a Durable Object both can be kept.
 
 Instances reserve address space, as all WebAssembly memories do. Node gave out between 12,000 and 16,000 of them per process here, so don't keep one open per idle connection.
 
@@ -183,6 +189,8 @@ node tests/orders.js                                 # every order of reads, wri
 node tests/engines.js --seconds=60 --seed=1          # every compiler tier of V8; with --also=bun, of JavaScriptCore too
 node tests/exhaustive.js                             # every stream of whole small worlds, against a decoder written from the RFCs
 node tests/big.js                                    # streams of 9 GiB
+node tests/workerd.js --workerd=path                 # the suite, or one of the fuzzers, inside a workerd that you have
+node tests/workerd-requests.js --workerd=path        # a Worker under many random requests at once
 node tests/branches.js --md=branches.md              # every decision, each way: which test takes it, and how often
 node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
 ```
