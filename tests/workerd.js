@@ -10,8 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url)), text = JSON.stringify;
-/** All but those of the package and of this file, which are about Node, and those that load a changed copy of the library. */
-const TESTS = () => fs.readdirSync(path.join(root, 'tests')).filter((name) => /\.test\.js$/.test(name) && !/^(package|workerd|branches|orders)\./.test(name)).map((name) => path.join(root, 'tests', name));
+/** All but those of the package and of this file, which are about Node, and those that load a changed copy of the library or change what is built in. */
+const TESTS = () => fs.readdirSync(path.join(root, 'tests')).filter((name) => /\.test\.js$/.test(name) && !/^(package|workerd|branches|orders|leftovers)\./.test(name)).map((name) => path.join(root, 'tests', name));
 
 // workerd has no `test` in its node:test; the tests here use no more of it than this
 const NODE_TEST = `
@@ -22,9 +22,12 @@ export default test;`;
 // tests that ask for something of Node's that has another name in workerd, or none
 const NODE_ONLY = {
   'makes output only when it is read': 'makes 256 MiB of input at once',
-  'the event loop gets a turn for every 4 MiB, and no more often': 'counts calls of setImmediate',
-  'nor do many small chunks hold it up': 'counts calls of setImmediate',
-  'where there is no setImmediate, a turn waits for a timer only if there are no messages either': 'is about lib/index.js',
+  'the event loop gets a turn for every 2 MiB, and not after each step': 'is about lib/index.js',
+  'nor do many small chunks hold it up': 'is about lib/index.js',
+  'a turn that cannot be had is an error, and not the end of the output': 'is about lib/index.js',
+  'a timer stops a bomb, or several, where an event loop takes every message before any timer': 'is about lib/index.js',
+  'streams do not wait for a timer in every turn, never in a hidden page, and all go on after it': 'is about lib/index.js',
+  'a stream goes on if a message gets lost, as they do in WebKit when a page is left and comes back': 'is about lib/index.js',
   'blocks are kept for the next call, but not from the garbage collector, and are not needed': 'needs a second copy of the library',
   'a Buffer that is not that of Node gets no special treatment, and there may be none': 'needs a second copy of the library',
 };

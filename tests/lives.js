@@ -7,8 +7,8 @@ import { run } from './check.js';
 import { compress, random, randomCase, randomPlain } from './streams.js';
 
 const none = Buffer.alloc(0), bomb = compress(random(1), Buffer.alloc(5e6, 'a bomb, or nearly '), 'raw');
-// four streams to tell four inflaters apart by
-const apart = Array.from({ length: 4 }, (_, i) => { const plain = Buffer.alloc(150000, `${i} `); return { plain, data: compress(random(2), plain, 'zlib') }; });
+// streams to tell inflaters apart by, as many as are kept idle
+const apart = Array.from({ length: 16 }, (_, i) => { const plain = Buffer.alloc(70000, `${i} `); return { plain, data: compress(random(2), plain, 'zlib') }; });
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 // Not so in workerd without its flag typescript_implemented_streams: there a writer that lets go takes the writes with it that still wait, and
 // `pipeTo` heeds no signal while it waits for its source. What nobody passes on, no stream can be asked for.
@@ -313,7 +313,7 @@ function firstBad(fate, ends) {
   return low;
 }
 
-/** `n` lives at once, on the same few inflaters. Then four must be idle again, and be four different ones. */
+/** `n` lives at once, on the same few inflaters. Then 16 must be idle again, and be 16 different ones. */
 export async function lives(seed, n, count = {}) {
   const { Instance } = WebAssembly, unhandled = [], notice = (error) => unhandled.push(error);
   process.on?.('unhandledRejection', notice); // missing in workerd with an early compatibility date
@@ -323,13 +323,20 @@ export async function lives(seed, n, count = {}) {
     await turn();
     assert.deepEqual(unhandled, [], 'rejections that nobody could handle');
     let made = 0;
-    const cancelled = async (streams) => { await Promise.all(streams.map((s) => s.readable.cancel())); };
-    if (n < 4) await cancelled(Array.from({ length: 4 }, () => inflateStream('zlib')));
+    const all = async () => {
+      const streams = apart.map(({ data }) => { const { writable, readable } = inflateStream('zlib'), reader = readable.getReader(); return { data, writer: writable.getWriter(), reader, first: reader.read() }; });
+      await Promise.all(streams.map(({ data, writer }) => writer.write(data.subarray(0, 1)))); // now each has an inflater
+      return Promise.all(streams.map(async ({ data, writer, reader, first }) => {
+        writer.write(data.subarray(1)).then(() => writer.close());
+        const parts = [];
+        for (let next = await first; !next.done; next = await reader.read()) { parts.push(next.value); await turn(); }
+        return Buffer.concat(parts);
+      }));
+    };
+    if (n < 16) await all();
     WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); made++; } };
-    const four = Array.from({ length: 4 }, () => inflateStream('zlib'));
-    WebAssembly.Instance = Instance;
-    assert.equal(made, 0, `after ${n} streams ${4 - made} inflaters are idle`);
-    const outputs = await Promise.all(four.map(async (s, i) => { const parts = []; new Blob([apart[i].data]).stream().pipeTo(s.writable); for await (const chunk of s.readable) { parts.push(chunk); await turn(); } return Buffer.concat(parts); }));
+    const outputs = await all();
+    assert.equal(made, 0, `after ${n} streams ${16 - made} inflaters are idle`);
     outputs.forEach((o, i) => assert(o.equals(apart[i].plain), 'two streams share an inflater'));
   } finally { WebAssembly.Instance = Instance; process.off?.('unhandledRejection', notice); }
   return count;

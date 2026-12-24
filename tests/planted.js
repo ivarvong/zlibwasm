@@ -5,16 +5,14 @@
 // a missing look at `running` does harm only where that is missing as well.
 const ABORT = "controller.signal?.addEventListener('abort', () => queueMicrotask(() => aborted(controller.signal.reason)));";
 const CANCEL = "cancel: (reason = new DOMException('The readable side was cancelled', 'AbortError')) => fail(reason),";
-const TURN = 'await new Promise((resolve) => later(() => resolve(undefined)));\n          continue;';
+const LATER = 'resolve(running && step())';
 const WAIT = 'if (!ended) { await new Promise((resolve) => { wake = () => resolve(undefined); }); continue; }';
-const FORGET = 'inflater = decoder = /** @type {any} */ (undefined);';
+const FORGET = 'inflater = /** @type {any} */ (undefined);\n  };\n  /** @type {unknown} */', KEEP = '};\n  /** @type {unknown} */', DECODER = 'decoder = /** @type {any} */ (undefined); // it';
 export const PLANTED = [
-  // the end
-  ['the end may come twice', 'if (!running) return;\n    running = false;', 'running = false;'],
-  ['the inflater is given back before the result is read from it', 'settle();\n    release(inflater);', 'release(inflater);\n    settle();'],
-  ['the inflater is given back twice', 'release(inflater);\n    // or', 'release(inflater); release(inflater);\n    // or'],
-  ['the inflater is kept', 'release(inflater);\n    // or', '// or'],
-  ['the inflater is given back a microtask late', 'release(inflater);\n    // or', 'const late = inflater; queueMicrotask(() => release(late));\n    // or'],
+  // the end, which could come twice now without harm: whatever it settles has settled, and `giveBack` looks for itself
+  ['the inflater is given back twice', 'if (inflater) release(inflater);', 'if (inflater) { release(inflater); release(inflater); }'],
+  ['the inflater is kept', 'if (inflater) release(inflater);', ''],
+  ['the inflater is given back a microtask late', 'if (inflater) release(inflater);', 'const late = inflater; if (late) queueMicrotask(() => release(late));'],
   ['the reader does not hear of an error', 'readableSide.error(error);', ''],
   ['the writer does not hear of an error', 'writableSide.error(error);', ''],
   ['a write in progress does not hear of an error', 'writing?.reject(error);', ''],
@@ -33,8 +31,8 @@ export const PLANTED = [
   ['`close` is forgotten unless somebody waits', 'ended = true; wake();', 'wake();'],
   ['`close` does not wait for the end', 'wake(); await result.promise;', 'wake();'],
   ['`close` waits for ever when all is over', 'wake(); await result.promise;', 'wake(); await (running ? result.promise : new Promise(() => {}));'],
-  ['a chunk of the wrong kind fails only its write', 'catch (error) { fail(error); throw error; }', 'catch (error) { throw error; }'],
-  ['a chunk of the wrong kind passes', 'catch (error) { fail(error); throw error; }', 'catch (error) { fail(error); return; }'],
+  ['a chunk of the wrong kind fails only its write', 'writing = undefined; fail(error); throw error; }', 'writing = undefined; throw error; }'],
+  ['a chunk of the wrong kind passes', 'writing = undefined; fail(error); throw error; }', 'writing = undefined; fail(error); return; }'],
   ['a write after the end goes nowhere', 'else rest = all.slice();', ''],
   ['a write after the end goes to the decoder', 'if (running) {', 'if (all) {'],
   ['a write after the end is not copied', 'rest = all.slice()', 'rest = all'],
@@ -47,17 +45,19 @@ export const PLANTED = [
   ['the write that ends the stream settles without what follows', 'written(rest);', 'written();'],
   ['the end comes a microtask after what follows it', 'written(rest);', 'written(rest); await null;'],
   // the loop
-  ['no look at `running` after a wait for input', WAIT, WAIT.replace('continue; }', 'state = decoder.step(); continue; }'), FORGET, ''],
-  ['no look at `running` at all', 'while (running) {', 'for (;;) {', FORGET, ''],
-  ['no look at `running` after a turn of the event loop', TURN, TURN.replace('continue;', 'state = decoder.step();'), FORGET, ''],
-  ['a chunk that came during the turn is waited for', 'if (!chunk.length) {', 'if (!chunk.length || work === 0) {'],
-  ['the end of the input is no error', "if (state !== 'done') decoder.end();", ''],
-  ['the end of the input is always an error', "if (state !== 'done') decoder.end();", 'decoder.end();'],
+  ['no look at `running` after a wait for input', WAIT, WAIT.replace('continue; }', 'state = decoder.step(); continue; }'), FORGET, KEEP, DECODER, '// it'],
+  ['no look at `running` at all', 'while (running) {', 'for (;;) {', FORGET, KEEP, DECODER, '// it'],
+  ['no look at `running` after a turn of the event loop', LATER, 'resolve(step())', FORGET, KEEP, DECODER, '// it'],
+  ['nobody hears that a step which had to wait has failed', 'catch (error) { reject(error); } });', 'catch { /* */ } });'],
+  ['a step does not say that it has made output', 'return length > 0;', 'return false;'],
+  ['a step says that it has made output when it has not', 'return length > 0;', 'return true;'],
+  ['the end of the input is no error', "if (state === 'input') decoder.end();", ''],
+  ['the end of the input is always an error', "if (state === 'input') decoder.end();", 'decoder.end();'],
   ['without onTrailing the stream ends before its input', "if (unread.length || chunk.length) throw new InflateError('TRAILING_DATA');", "if (unread.length || chunk.length) throw new InflateError('TRAILING_DATA'); return succeed();"],
   ['what follows inside the inflater is no error', 'if (unread.length || chunk.length) throw', 'if (chunk.length) throw'],
   ['an error overtakes the output before it', 'if (!(error instanceof InflateError && inflater.output.length)) throw error;', 'throw error;'],
   ['an error that comes with output waits for more input', "throw error; state = 'more'; }", 'throw error; }'],
-  ['output is a view of the memory', 'enqueue(inflater.output.slice())', 'enqueue(inflater.output)'],
+  ['output is a view of the memory', 'enqueue(output.slice())', 'enqueue(output)'],
   ['an error of the decoder goes nowhere', 'catch (error) { fail(error); }\n  }', 'catch { /* */ }\n  }'],
   // the two sides
   ['output is made before anybody asks', '{ highWaterMark: 0 }', '{ highWaterMark: 1 }'],
@@ -65,5 +65,10 @@ export const PLANTED = [
   ['`cancel` ends the stream well', CANCEL, 'cancel: succeed,'],
   ['`abort` waits for the write in progress', ABORT, ''],
   // the inflaters
+  ['input that comes later gets a new inflater', 'if (!inflater) begin();', 'begin();'],
+  ['the inflater is given back although it holds what follows', 'decoder.over && !inflater.unread.length', 'decoder.over'],
+  ['the next member gets another decoder', 'if (decoder) decoder.inflater = inflater; else decoder', 'decoder'],
+  ['the decoder goes on with the inflater that it had', 'if (decoder) decoder.inflater = inflater; else decoder', 'if (!decoder) decoder'],
+  ['an inflater is held before there is input', 'finally { giveBack(); }', 'finally { if (refused) giveBack(); }'],
   ['two streams get the same inflater', 'idle.pop() ?? new Inflater()', 'idle.at(-1) ?? new Inflater()'],
 ];

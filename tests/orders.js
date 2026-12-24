@@ -54,18 +54,22 @@ let loaded = 0;
 export async function load({ edit = (text) => text, make = 2, room = 4, turn = Infinity } = {}) {
   const swap = (text, from, to) => { assert.equal(text.split(from).length, 2, `lib/zlibwasm.js no longer has just one ${from}`); return text.replace(from, () => to); };
   let text = edit(fs.readFileSync(fileURLToPath(new URL('../lib/zlibwasm.js', import.meta.url)), 'utf8'));
-  text = swap(text, '?? new Inflater();', '?? new Inflater(hooks.small()));');
-  text = swap(text, 'const acquire = () => ', 'const acquire = () => hooks.lease(');
+  text = swap(text, '?? new Inflater();', '?? new Inflater(hooks.small()), life);');
+  text = swap(text, 'const acquire = () => ', 'const acquire = (life = hooks.life()) => hooks.lease(');
+  text = swap(text, 'const begin = () => {\n    inflater = acquire();', 'const life = hooks.life(), begin = () => {\n    inflater = acquire(life);');
   text = swap(text, 'const release = (inflater) => {', 'const release = (leased) => { const inflater = hooks.back(leased);');
-  text = swap(text, '2 ** 22', String(turn === Infinity ? '2 ** 50' : turn * 65536));
+  text = swap(text, 'const { performance } = /** @type {any} */ (globalThis);', 'const performance = undefined;'); // what comes of an order must not hang on the clock
   const lib = await import(`data:text/javascript;base64,${Buffer.from(`${text}\nexport const hooks = {}; // number ${++loaded}, or it would be the same module as before`).toString('base64')}`);
   const module = new WebAssembly.Module(fs.readFileSync(fileURLToPath(new URL('../lib/inflate.wasm', import.meta.url)))), leases = new WeakMap();
   const small = () => { const { exports } = new WebAssembly.Instance(module); return { ...exports, step: (n) => exports.step(Math.min(n, make)), begin: () => Math.min(exports.begin(), room) }; };
-  lib.provide(() => module, (fn) => { Life.current.later.push(fn); Life.current.notice(); });
+  const rest = () => { lib.share.left = turn * 65536; };
+  lib.provide(() => module, { free: () => lib.share.left > 0, wait(step) { Life.current.later.push(() => { rest(); step(); }); Life.current.notice(); } });
   Object.assign(lib.hooks, {
+    rest,
     small,
-    lease(inflater) {
-      const lease = { inflater, life: Life.current, out: true, steps: 0, pushed: 0 };
+    life: () => Life.current,
+    lease(inflater, life) {
+      const lease = { inflater, life, out: true, steps: 0, pushed: 0 };
       if (inflater === leases.last?.inflater && leases.last.out) lease.life.fault('gets an inflater that another stream has');
       leases.last = lease;
       const leased = new Proxy(inflater, { get(_, key) {
@@ -141,10 +145,14 @@ export class Life {
     this.lib = lib;
     const { options, format, sink } = world;
     this.stream = world.file ? lib.gunzipStream(options) : lib.inflateStream(format, sink ? { ...options, onTrailing: (bytes) => this.trailing(bytes) } : options);
-    this.track('result', this.stream.result, ({ consumed, produced }) => { if (this.leases[0].out) this.fault('settles before it gives the inflater back'); return `${consumed}/${produced}`; });
+    this.track('result', this.stream.result, ({ consumed, produced }) => { if (this.lease.out) this.fault('settles before it gives the inflater back'); return `${consumed}/${produced}`; });
     this.lock('writer');
     this.lock('reader');
   }
+  /** The inflater that it has, or had. The first is taken only to look at the arguments. */
+  get lease() { return this.leases.at(-1); }
+  /** Has it neither ended nor failed? If it has, it must have no inflater. */
+  get running() { return this.lease.out || !this.seen.result; }
   fault(what) { this.faults.push(what); }
   notice() { this.noticed++; }
   track(id, promise, show = () => 'ok') {
@@ -211,10 +219,10 @@ export class Life {
       default: throw new Error(`no such event: ${event}`);
     }
   }
-  /** All that can be known of it from outside, and whether it has its inflater. */
-  get state() { return describe(this.seen, this.trail, !!this.busy, this.later.length > 0, this.leases[0].out); }
+  /** All that can be known of it from outside, and whether it still goes on. */
+  get state() { return describe(this.seen, this.trail, !!this.busy, this.later.length > 0, this.running); }
 }
-const describe = (outcomes, trail, busy, later, running) => `${Object.keys(outcomes).sort().map((id) => `${id}:${outcomes[id]}`).join(' ')} (${trail})${busy ? ' onTrailing is at work' : ''}${later ? ' waits for a turn' : ''}${running ? ' has its inflater' : ''}`;
+const describe = (outcomes, trail, busy, later, running) => `${Object.keys(outcomes).sort().map((id) => `${id}:${outcomes[id]}`).join(' ')} (${trail})${busy ? ' onTrailing is at work' : ''}${later ? ' waits for a turn' : ''}${running ? ' goes on' : ''}`;
 
 // ---- driving it ----------------------------------------------------------------------
 
@@ -230,6 +238,7 @@ const EVENT = /2?[A-Za-z]|[.!|]/g;
  */
 export function play(lib, worlds, order, clock = false) {
   return new Promise((resolve, reject) => {
+    lib.hooks.rest();
     const lives = worlds.map((w) => new Life(lib, w)), tokens = order.match(EVENT) ?? [], before = [];
     let last = 0, armed;
     const heard = [];
@@ -266,7 +275,7 @@ export function play(lib, worlds, order, clock = false) {
 }
 /** Ends what still runs, so that nothing of it falls into the next life. */
 async function tidy(lives) {
-  const left = lives.filter((life) => life.leases[0].out);
+  const left = lives.filter((life) => life.running);
   if (!left.length) return;
   for (const life of left) { life.world = { ...life.world, sink: 'ok' }; life.heard = undefined; life.reader.cancel().catch(() => {}); }
   await new Promise((resolve) => setImmediate(resolve));
@@ -323,7 +332,7 @@ export async function explore(lib, names, { events = 'WCwRrXA', burst = 2, revis
       played.states = check(worlds, played, states, events, known);
     } catch (error) { error.message = `--world='${names}' --play='${order}': ${error.message}`; if (!wrong) throw error; faults.length = 0; wrong(order, error); return played; }
     on?.(order, played);
-    const at = played.states.map((all, i) => `${all.map(([, k]) => k).join()} ${played.lives[i].leases[0].steps} ${played.lives[i].leases[0].pushed}`).join(' '), n = visits.get(at) ?? 0;
+    const at = played.states.map((all, i) => `${all.map(([, k]) => k).join()} ${played.lives[i].leases.length} ${played.lives[i].lease.steps} ${played.lives[i].lease.pushed}`).join(' ') + (lib.turns ? ` ${lib.share.left}` : ''), n = visits.get(at) ?? 0;
     visits.set(at, n + 1);
     const dead = played.states.every((all) => all.every(([m]) => !m.run && !m.fly && !m.wait && m.w !== 'ok')); // the platform calls the library no more
     if (n < revisit && !dead) { if (!n) count.states++; todo.push({ order: `${order}|`, states: played.states.map((all) => all.map(([m]) => m)) }); }
@@ -399,6 +408,7 @@ export const QUICK = [
   [['empty/1'], { events: 'WCRX', odd: 1, dots: 1 }],
   [['fixed/2'], { events: 'wrD', dots: 1 }],
   [['fixed/2'], { events: 'wrX', odd: 1, dots: 1 }, { turn: 1 / 4 }],
+  [['corrupt/3', 'short/2'], { events: 'wrX', burst: 1, odd: 1 }, { turn: 1 / 4 }],
   [['empty/ empty/'], { events: 'wrX', burst: 1, odd: 1 }],
 ];
 

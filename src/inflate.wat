@@ -1,5 +1,5 @@
 ;; zlibwasm: a streaming inflater for zlib (RFC 1950), raw deflate (RFC 1951)
-;; and gzip (RFC 1952), written by hand.
+;; and gzip (RFC 1952).
 ;;
 ;; This file is the module. tools/wat.js assembles it instruction for
 ;; instruction; no compiler or optimiser runs. The one extension to standard
@@ -49,8 +49,8 @@
 (@const SORTED    0x2A40)    ;; scratch of $build: symbols by (length, symbol), 288 x u16
 (@const CODES     0x2C80)    ;; decoding table of the code-length code: 128 x u32
 ;; Decoding tables of the current block. The first 2^root entries are found
-;; with the next root bits; the tables for longer codes follow them. The sizes
-;; are the most that any code needs, see docs/DESIGN.md.
+;; with the next root bits; the tables for longer codes follow them. No code
+;; needs more than these sizes, see docs/DESIGN.md.
 (@const LTAB      0x2E80)    ;; literals and lengths:                4388 x u32
 (@const PLACE     LTAB+1)    ;; where the first entry has its literals: see $fast
 (@const DTAB      LTAB+4*LFIRST+4*292)   ;; distances:                       402 x u32
@@ -860,7 +860,7 @@
       (br_if $next (local.tee $n (i32.sub (local.get $n) (i32.const 1))))))
 
   ;; The fast loop: decode while 8 input bytes and FASTOUT bytes of room are left.
-  ;; A function of its own, without calls, so that its variables stay in registers.
+  ;; A function of its own, without calls in its loop, so that its variables stay in registers.
   ;; $lastip and $lastwp are the last positions where a round may start.
   ;; $bb, $bc, $ip and $wp come and go in the globals. Returns 0 if a guard
   ;; stopped it, 1 at the end of the block, or an error. The output limit is not

@@ -130,16 +130,18 @@ console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43
 
 Anywhere with WebAssembly SIMD, on little-endian machines, which is nearly all of them (not IBM Z). The package has two entries, and bundlers pick the right one by themselves:
 
-- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. A page with a Content-Security-Policy needs `'wasm-unsafe-eval'`. The module is compiled synchronously; Chromium before mid-2023 allows that for more than 4 KB only in a worker.
+- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. A page with a Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and a worker in that of its own script's response. The module is compiled synchronously; Chromium before mid-2023 allows that for more than 4 KB only in a worker.
 - **Cloudflare Workers** (the `workerd` condition): the `.wasm` file is imported, because a Worker may not compile one while it handles a request. It needs no `nodejs_compat`. The streams need compatibility date 2022-11-30 or later, or the flag `streams_enable_constructors`.
 
-What has been tested: Node 22 and 24, with the full suite and the fuzzer, and Bun 1.4 with the suite. And workerd of December 2026, the open-source engine of Workers, with compatibility dates from 2022 to 2026: the suite but for what needs Node's own processes, the fuzzers, and thousands of requests at once. What has not: any browser, Deno, and Cloudflare's network itself.
+What has been tested: Node 22 and 24, with the full suite and the fuzzers, on x64 and on an emulated ARM64; Bun 1.4 with the suite; workerd of December 2026, the open-source engine of Workers, with compatibility dates from 2022 to 2026: the suite but for what needs Node's own processes, the fuzzers, and thousands of requests at once; and WebKit, the engine of Safari, as WebKitGTK 2.52 on Linux, in pages and in workers, with [the page below](#how-it-is-made). What has not: Chrome, Firefox, Deno, and Cloudflare's network itself.
 
 Three things to know in a Worker:
 
 - **Memory.** An isolate has 128 MiB, and each inflater counts for its 192 KiB from the start. With some 650 streams open at once that is used up, and the runtime then ends every request in the isolate. A client that sends the start of a stream and falls silent keeps one open.
 - **Time limits.** While the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set. `reader.cancel()` and `writer.abort()` always work.
 - **A stream belongs to the request that made it**, as promises do there. Don't keep one for the next request. An `Inflater` belongs to nobody, and in a Durable Object both can be kept.
+
+In a browser the streams belong into a worker if there is much to do: on a page a turn of up to some milliseconds comes between frames. WebKit cannot transfer streams to a worker, so make them there.
 
 Instances reserve address space, as all WebAssembly memories do. Node gave out between 12,000 and 16,000 of them per process here, so don't keep one open per idle connection.
 
@@ -195,7 +197,7 @@ node tests/branches.js --md=branches.md              # every decision, each way:
 node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
 ```
 
-For a browser, serve the repository (`python3 -m http.server` will do) and open `/tests/browser.html`. It tries some 350,000 streams against the second decoder, and takes half a minute.
+For a browser, serve the repository (`python3 -m http.server` will do) and open `/tests/browser.html`. It tries some 350,000 streams against the second decoder, in a worker and in part on the page itself, and takes half a minute. `xvfb-run node tests/webkit.js` does it in WebKitGTK, where that is installed.
 
 The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).
 

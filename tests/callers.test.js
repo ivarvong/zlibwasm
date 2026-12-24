@@ -29,10 +29,10 @@ async function through(stream, chunks, settled = () => {}) {
   return soon(reading);
 }
 
-/** How many inflaters are made while `fn` runs. Four are idle before. */
+/** How many inflaters are made while `fn` runs. 16 are idle before. */
 async function instances(fn) {
   const { Instance } = WebAssembly, memories = [];
-  await Promise.all(Array.from({ length: 4 }, () => inflateStream('zlib')).map((s) => s.readable.cancel()));
+  await (await busy())(); // now 16 are idle
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); memories.push(new WeakRef(this.exports.memory)); } };
   try { await fn(); } finally { WebAssembly.Instance = Instance; }
   return memories;
@@ -153,17 +153,17 @@ test('a chunk that is detached half-way is an error too, even if the stream coul
   await assert.rejects(soon(result), TypeError);
 });
 
-test('nor is a chunk that is resized half-way, if it is the last one', async () => {
-  for (const view of [true, false]) {
+test('a chunk that becomes too short half-way is an error, and one that grows is as long as it was', async () => {
+  for (const view of [true, false]) for (const more of [300, -1]) {
     const packed = zlib.deflateRawSync(Buffer.alloc(2e5)), buffer = new ArrayBuffer(packed.length + 100, { maxByteLength: 1000 }), chunk = new Uint8Array(buffer), got = [];
     chunk.set(packed);
     const { writable, readable, result } = inflateStream('raw', { onTrailing(bytes) { got.push(...bytes); } }), writer = writable.getWriter(), reader = readable.getReader(), write = writer.write(view ? chunk : buffer);
     for (const promise of [write, result, writer.closed, reader.closed]) promise.catch(() => {});
     await soon(reader.read());
-    buffer.resize(packed.length + 300);
-    await assert.rejects((async () => { while (!(await soon(reader.read())).done); })(), TypeError);
-    await assert.rejects(soon(write), TypeError);
-    assert.equal(got.length, 0);
+    buffer.resize(packed.length + more);
+    const reading = (async () => { while (!(await soon(reader.read())).done); })();
+    if (more > 0) await Promise.all([reading, soon(write)]); else await Promise.all([reading, soon(write)].map((promise) => assert.rejects(promise, TypeError)));
+    assert.equal(got.length, more > 0 ? 100 : 0);
   }
 });
 
@@ -188,48 +188,63 @@ test('a call that runs out of stack, wherever it does, leaves nothing behind for
   }
 });
 
+/** Streams that wait for the rest of their input, 16 at least, so whatever was idle is in use. Returns what ends them. */
+async function busy(n = 16) {
+  const streams = Array.from({ length: n }, () => { const { writable, readable } = inflateStream('zlib'); return { writer: writable.getWriter(), reader: readable.getReader() }; });
+  for (const { reader, writer } of streams) for (const promise of [reader.read(), reader.closed, writer.closed]) promise.catch(() => {});
+  await Promise.all(streams.map(({ writer }) => writer.write(packed.subarray(0, 1))));
+  return () => Promise.all(streams.map(({ reader }) => reader.cancel()));
+}
+
 test('an error that is not about the data comes out as it is', async () => {
-  const { Instance } = WebAssembly, broken = Object.assign(new RangeError('Maximum call stack size exceeded'), { code: 'OUTPUT_LIMIT' }), fail = () => { throw broken; };
-  const four = Array.from({ length: 4 }, () => inflateStream('zlib')); // whatever is idle is in use now
-  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); return { exports: { ...this.exports, step: fail, crc32: fail } }; } };
-  try { for (const call of [() => gunzipSync(file), () => inflateSync(packed, 'zlib'), () => crc32(text)]) assert.throws(call, (error) => error === broken); } finally { WebAssembly.Instance = Instance; }
-  const stream = inflateStream('zlib'); // has the broken one, which is not kept when there are four others
-  for (const { readable } of [...four, stream]) await readable.cancel();
+  const { Instance } = WebAssembly, broken = Object.assign(new RangeError('Maximum call stack size exceeded'), { code: 'OUTPUT_LIMIT' }), free = await busy();
+  let on = true;
+  const failing = (real) => (...args) => { if (on) throw broken; return real(...args); };
+  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); const { exports } = this; return { exports: { ...exports, step: failing(exports.step), crc32: failing(exports.crc32) } }; } };
+  try { for (const call of [() => gunzipSync(file), () => inflateSync(packed, 'zlib'), () => crc32(text)]) assert.throws(call, (error) => error === broken); } finally { WebAssembly.Instance = Instance; on = false; }
+  await free();
   same(gunzipSync(file), text);
 });
 
 /** A stream on an inflater of its own, whose module calls `step` instead of its step, with that one. */
-async function stepping(step) {
-  const { Instance } = WebAssembly, four = Array.from({ length: 4 }, () => inflateStream('zlib')); // whatever is idle is in use now
+async function stepping(step, use) {
+  const { Instance } = WebAssembly, free = await busy();
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); const { exports } = this; return { exports: { ...exports, step: (budget) => step(exports.step, budget) } }; } };
-  try { return inflateStream('zlib'); } finally { WebAssembly.Instance = Instance; for (const { readable } of four) await readable.cancel(); }
+  let stream;
+  try { stream = inflateStream('zlib'); } finally { WebAssembly.Instance = Instance; }
+  await use(stream); // it is the only idle one
+  await free();
 }
 
 test('a step that breaks off, as for want of stack, is an error, and what was given is not given again', async () => {
   const broken = new RangeError('Maximum call stack size exceeded');
   let calls = 0;
-  const { writable, readable, result } = await stepping((real, budget) => { if (++calls === 3) throw broken; return real(budget); }), writer = writable.getWriter(), reader = readable.getReader();
-  for (const promise of [writer.write(stored), writer.closed, reader.closed]) promise.catch(() => {});
-  const { value } = await soon(reader.read()); // the first step had no input
-  same(value, large.subarray(0, value.length));
-  await assert.rejects(soon(reader.read()), broken);
-  await assert.rejects(soon(result), broken);
+  await stepping((real, budget) => { if (++calls === 2) throw broken; return real(budget); }, async ({ writable, readable, result }) => {
+    const writer = writable.getWriter(), reader = readable.getReader();
+    for (const promise of [writer.write(stored), writer.closed, reader.closed]) promise.catch(() => {});
+    const { value } = await soon(reader.read());
+    same(value, large.subarray(0, value.length));
+    await assert.rejects(soon(reader.read()), broken);
+    await assert.rejects(soon(result), broken);
+  });
 });
 
 test('nor does the decoder run on the stack of whoever reads, which may be nearly used up', async () => {
   let reading = false, calls = 0;
-  const { writable, readable } = await stepping((real, budget) => { assert(!reading); calls++; return real(budget); }), writer = writable.getWriter(), reader = readable.getReader(), parts = [];
-  writer.write(stored).then(() => writer.close()).catch(() => {});
-  for (;;) {
-    await turn(); // now nothing holds the platform up
-    reading = true;
-    const next = reader.read();
-    reading = false;
-    const { value, done } = await soon(next);
-    if (done) break;
-    parts.push(value);
-  }
-  same(Buffer.concat(parts), large);
+  await stepping((real, budget) => { assert(!reading); calls++; return real(budget); }, async ({ writable, readable }) => {
+    const writer = writable.getWriter(), reader = readable.getReader(), parts = [];
+    writer.write(stored).then(() => writer.close()).catch(() => {});
+    for (;;) {
+      await turn(); // now nothing holds the platform up
+      reading = true;
+      const next = reader.read();
+      reading = false;
+      const { value, done } = await soon(next);
+      if (done) break;
+      parts.push(value);
+    }
+    same(Buffer.concat(parts), large);
+  });
   assert(calls > 3);
 });
 
@@ -246,18 +261,17 @@ test('timers fire while a bomb goes off', async () => {
 
 test('a stream that is over keeps no inflater', async () => {
   const gc = globalThis.Bun ? () => globalThis.Bun.gc(true) : (v8.setFlagsFromString('--expose-gc'), vm.runInNewContext('gc')), kept = [];
-  const ends = [
-    async ({ writable, readable }) => { const writer = writable.getWriter(); writer.write(packed); await drain(readable); await writer.close(); },
-    ({ readable }) => readable.cancel(),
-  ];
   const memories = await instances(async () => {
-    for (let i = 0; i < 30; i++) kept.push(inflateStream('zlib', { onTrailing() {} }));
-    await soon(Promise.all(kept.map((stream, i) => ends[i % 2](stream))));
+    for (let i = 0; i < 60; i++) kept.push(inflateStream('zlib', { onTrailing() {} }));
+    const readers = kept.map(({ readable }) => readable.getReader()), writers = kept.map(({ writable }) => writable.getWriter());
+    for (const reader of readers) reader.read().catch(() => {});
+    await Promise.all(writers.map((writer) => writer.write(packed.subarray(0, 1)))); // now each has one
+    await soon(Promise.all(kept.map((_, i) => (i % 2 ? readers[i].cancel() : (async () => { writers[i].write(packed.subarray(1)); while (!(await readers[i].read()).done); await writers[i].close(); })()))));
   });
   for (let i = 0; i < 8; i++) { await turn(); gc(); }
   const alive = memories.filter((memory) => memory.deref()).length;
-  assert(memories.length === 26 && kept.length === 30);
-  assert(alive <= 8, `${alive} of ${memories.length} are still there`); // four are idle; a few may hang on in registers
+  assert(memories.length === 44 && kept.length === 60, `${memories.length} were made`);
+  assert(alive <= 20, `${alive} of ${memories.length} are still there`); // 16 are idle; a few may hang on in registers
 });
 
 test('works with what the platform makes of streams', async () => {

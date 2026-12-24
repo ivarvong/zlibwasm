@@ -6,14 +6,15 @@ import assert from 'node:assert/strict';
 import module from 'node:module';
 import { alone, cases, decisions } from './javascript.js';
 import { measure, wrong } from './branches.js';
+import { mutants } from './mutate.js';
 
 /** These take long, and no way that the others do not take. */
-const SLOW = 'makes output only|stops at 32 MiB|reads a whole file, as|many small members|timers fire|keeps no inflater|to a worker|no more often|does not hold up the event loop|half way does not disturb|stay apart|two inflaters do not|bounds the blocks|entries for two literals|platform makes of';
+const SLOW = 'makes output only|stops at 32 MiB|reads a whole file, as|many small members|timers fire|keeps no inflater|to a worker|not after each step|does not hold up the event loop|half way does not disturb|stay apart|two inflaters do not|bounds the blocks|entries for two literals|platform makes of';
 /** Taken by work.test.js and package.test.js, in the entry for Workers. */
-const ELSEWHERE = /^lib\/workerd|turn = \(fn\)|js : \(fn\) =>: function called/;
+const ELSEWHERE = /^lib\/workerd|js : \(fn\) =>: function called|sharing = 1: default given/;
 
 test('the tests take every way in the JavaScript', { skip: (!module.registerHooks || 'Bun' in globalThis) && 'needs Node 22.15 or later' }, async () => {
-  const { rows, failed } = await measure(['wat', 'streams', 'buffers', 'callers', 'steps', 'errors'], { wat: false, skip: SLOW });
+  const { rows, failed } = await measure(['wat', 'streams', 'buffers', 'callers', 'steps', 'errors', 'leftovers'], { wat: false, skip: SLOW });
   assert.deepEqual(failed, []);
   assert(rows.length > 1000);
   assert.deepEqual(wrong(rows).filter((what) => !ELSEWHERE.test(what)), []);
@@ -32,4 +33,8 @@ test('what counts as a decision, and when a part of one decides', () => {
   assert.deepEqual([0, 1, 2].map((part) => alone(answer, [[[yes, no, no], 5], [[yes, no, yes], 2], [[no, not, not], 1]], part)), [{ yes: 5, no: 1 }, { yes: 0, no: 5 }, { yes: 2, no: 5 }]);
   assert.deepEqual(decisions('x = a && b || c;')[0].ways, [1, 2]); // which part the value comes from
   assert.deepEqual(cases('^(a|b)?[+-]c*$').map(([name]) => name), ['only a', 'only b', 'without (a|b)', 'with (a|b)', '+ for [+-]', '- for [+-]', 'without c', 'with c']);
+});
+
+test('tests/mutate.js can read every file that it changes', () => {
+  for (const [target, least] of Object.entries({ wat: 3000, js: 1000, entry: 50, workerd: 20, asm: 500 })) assert(mutants(target).length > least, target);
 });

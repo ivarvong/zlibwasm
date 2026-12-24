@@ -35,6 +35,11 @@ test('there are no dependencies', () => {
   }
 });
 
+test('the repository holds no links, such as one to a folder of its author', () => {
+  const links = fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map(({ parentPath, name }) => path.join(parentPath, name));
+  assert.deepEqual(links.filter((link) => !/[\\/](node_modules|\.git)[\\/]/.test(link)), []);
+});
+
 test('CI runs actions by commit, because a tag can be moved to other code', () => {
   const uses = [...read('.github/workflows/ci.yml').matchAll(/\buses: *(.*)$/gm)].map(([, action]) => action);
   assert(uses.length > 0);
@@ -56,12 +61,13 @@ test('the types in lib/ are right, where there is a TypeScript to ask', { skip: 
 });
 
 /** Runs this in a process that stands in for workerd: .wasm imports are modules, and code generation is off. */
-const inWorker = (/** @type {string} */ script) => node('--conditions=workerd', '--input-type=module', '--eval', `
+const inWorker = (/** @type {string} */ script, before = '') => node('--conditions=workerd', '--input-type=module', '--eval', `
     import { registerHooks } from 'node:module';
     import fs from 'node:fs';
     globalThis.compiled = new WebAssembly.Module(fs.readFileSync('lib/inflate.wasm'));
     WebAssembly.Module = class { constructor() { throw new WebAssembly.CompileError('Wasm code generation disallowed by embedder'); } };
     registerHooks({ load: (url, context, next) => url.endsWith('.wasm') ? { format: 'module', shortCircuit: true, source: 'export default globalThis.compiled' } : next(url, context) });
+    ${before}
     const { crc32, inflateStream } = await import('zlibwasm');
     ${script}`);
 
@@ -72,17 +78,15 @@ test('the entry for Workers takes the module from an import, and compiles nothin
 test('and its streams give the event loop a turn without a timer, where there is another way', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
   const script = `
     import zlib from 'node:zlib';
-    const real = setTimeout, counts = [];
-    let timers, waits;
-    globalThis.setTimeout = (...args) => { timers++; return real(...args); };
-    for (const scheduler of [undefined, { postTask() {} }, { wait(ms) { waits.push(ms); return new Promise(setImmediate); } }]) {
-      globalThis.scheduler = scheduler;
-      timers = 0; waits = [];
-      const { length } = Buffer.from(await new Response(new Blob([zlib.deflateSync(Buffer.alloc(2 ** 24))]).stream().pipeThrough(inflateStream('zlib'))).arrayBuffer());
-      counts.push([length === 2 ** 24, timers, waits.join()]);
-    }
-    console.log(JSON.stringify(counts));`;
-  assert.deepEqual(JSON.parse(inWorker(script)), [[true, 4, ''], [true, 4, ''], [true, 0, '0,0,0,0']]);
+    const data = zlib.deflateSync(Buffer.alloc(2 ** 24)), length = async () => (await new Response(new Blob([data]).stream().pipeThrough(inflateStream('zlib'))).arrayBuffer()).byteLength;
+    console.log(await length() === 2 ** 24, timers, waits.join('') === '0'.repeat(waits.length), waits.length);
+    timers = 0; waits = [];
+    for (const n of await Promise.all(Array.from({ length: 8 }, length))) if (n !== 2 ** 24) console.log('wrong');
+    console.log(timers + waits.length > 8 * 40); // they share each turn, so there are more of them`;
+  const before = (scheduler) => `const { setTimeout: real, setImmediate } = globalThis; globalThis.timers = 0; globalThis.waits = []; performance.now = () => 0; // it stands still in workerd
+    globalThis.setTimeout = (...args) => { timers++; return real(...args); }; globalThis.scheduler = ${scheduler};`;
+  for (const scheduler of ['undefined', '{ postTask() {} }']) assert.equal(inWorker(script, before(scheduler)), 'true 18 true 0\ntrue\n');
+  assert.equal(inWorker(script, before('{ wait(ms) { waits.push(ms); return new Promise(setImmediate); } }')), 'true 0 true 18\ntrue\n');
 });
 
 test('the examples in the README print what they say', () => {

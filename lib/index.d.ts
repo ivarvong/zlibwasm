@@ -30,9 +30,13 @@ export class InflateError extends Error {
 export interface InflateOptions {
   /** Where in `data` the stream starts. Default 0. */
   offset?: number;
-  /** Fail with OUTPUT_LIMIT rather than produce more bytes than this. Default 32 MiB. */
+  /** Fail with OUTPUT_LIMIT rather than produce more bytes than this. Default 32 MiB, `Infinity` for no limit. */
   maxOutput?: number;
-  /** Fail with SIZE_MISMATCH unless the output has exactly this many bytes. */
+  /**
+   * Fail with SIZE_MISMATCH unless the output has exactly this many bytes. That
+   * does not lift the limit, because such a size often comes from where the data
+   * comes from: for more than 32 MiB set `maxOutput` as well.
+   */
   expectedSize?: number;
 }
 
@@ -50,7 +54,7 @@ export function inflateSync(data: Uint8Array | ArrayBufferLike | ArrayBufferView
  * Inflate a whole .gz file: all its members, one after the other. Zero bytes
  * between or after them are padding; anything else fails with TRAILING_DATA,
  * except what begins with the byte 0x1f, which is read as another member.
- * `maxOutput`, by default 32 MiB, is for all members together.
+ * `maxOutput`, by default 32 MiB and `Infinity` for no limit, is for all members together.
  */
 export function gunzipSync(data: Uint8Array | ArrayBufferLike | ArrayBufferView, options?: { maxOutput?: number }): Uint8Array<ArrayBuffer>;
 
@@ -155,11 +159,16 @@ export class Inflater {
    *
    * Each may come with output. Throws an InflateError if the stream is bad,
    * and again on every call until the next `start`. The first time, `output`
-   * is what this step made before it met the error.
+   * is what this step made before it met the error. After any other error, such
+   * as the RangeError of a full stack, call `start` or `reset` before anything else.
    */
   step(budget?: number): 'more' | 'input' | 'done';
 
-  /** The output of the last step: a view that the next `step`, `start` or `reset` invalidates. Copy what you keep. */
+  /**
+   * The output of the last step: a view that the next `step`, `start` or `reset`
+   * invalidates. Copy what you keep, and change nothing in it: the decoder goes
+   * on to copy from it, so what you write here turns up in later output.
+   */
   readonly output: Uint8Array<ArrayBuffer>;
   /** The same output as a range of `memory`, for loops that must not allocate. */
   readonly outputStart: number;

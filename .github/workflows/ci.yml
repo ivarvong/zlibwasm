@@ -20,7 +20,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node build.js --check # the committed binary is what the source assembles to
       - run: node --test --test-timeout=120000
-      # Minutes cost something in a private repository, so only one version of Node does the long part.
+      # One version of Node is enough for the long part.
       - if: matrix.node == 24
         run: node tests/fuzz.js --python --seconds=60 --seed=${{ github.run_number }}
       - if: matrix.node == 24

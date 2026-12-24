@@ -23,7 +23,7 @@ export const IMPOSSIBLE = [
   [/(let i = 2; i < 10|for \(const part of blocks\)|let bit = ONE|of table\)|const \[kind, into\] of|let b = 0; b < size).*: loop no round/, 'it goes over a constant, or a list that is never empty, or a condition that holds at first'],
   [/let lane = 0; lane < m\[2\].*no round/, 'the shape has been checked: its number of lanes is one digit from 1 to 9 at least'],
   [/of expr\.matchAll.*no round/, 'the line above has made sure that there is a term'],
-  [/(wake = \(\) => resolve.*|pull: await null): await rejected/, 'nobody has a way to reject this promise'],
+  [/(wake = \(\) => resolve.*|(pull|async write): await null): await rejected/, 'nobody has a way to reject this promise'],
   [/onTrailing\?\.\(rest\): optional nothing/, 'without onTrailing `written` is given nothing, and no write begins behind the end: before it the input has ended, or both sides have failed'],
 ];
 

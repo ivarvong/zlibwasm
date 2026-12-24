@@ -157,6 +157,13 @@ test('a view that lies about its length gets nothing but its own bytes', () => {
   for (const view of [new Real(header), Buffer.from(header)]) check(run(() => crc32(lying(view))), zlib.crc32(Buffer.from(header)), 'crc32'); // and does not wait for the rest for ever
 });
 
+test('a trailer that changes after it was read is an error or none, but no wrong bytes', () => {
+  const plain = Buffer.alloc(17 * 2 ** 20, 'ab'), file = zlib.gzipSync(plain), view = new Real(claim(file, plain.length + 9)), { subarray } = view;
+  Object.defineProperty(view, 'subarray', { value(/** @type {number[]} */ ...args) { this.set(file.subarray(-4), file.length - 4); return subarray.apply(this, args); } });
+  const { result } = run(() => library.gunzipSync(view));
+  assert(Buffer.compare(result, plain) === 0);
+});
+
 test('a call from inside another one has blocks of its own', () => {
   const { gunzipSync, inflateSync } = library, inner = text(300000, 0x80), outer = text(300000, 0), hidden = zlib.deflateSync(inner), data = zlib.deflateSync(outer, { level: 0 }), file = zlib.gzipSync(outer, { level: 0 });
   for (const [plain, call] of /** @type {[Buffer, (view: Uint8Array) => any][]} */ ([[data, (view) => inflateSync(view, 'zlib').output], [claim(file, 0), gunzipSync], [Buffer.concat([file, file]), gunzipSync]])) for (let when = 1, all = 2; when <= all; when++) {
