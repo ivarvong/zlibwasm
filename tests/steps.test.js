@@ -277,6 +277,22 @@ test('a literal comes out as soon as its bits are there, though its entry holds 
   }
 });
 
+test('no more bits are asked for than the stream has, though the next entry seems to need them', () => {
+  // The last match needs a code of 3 bits, 110, for its distance. While only the 1 is there it looks like 10, a distance with 13 more bits.
+  const far = Array(30).fill(0);
+  far[0] = 1; far[29] = 2; far[2] = far[3] = 3;
+  for (const n of [2, 3]) for (let shift = 0; shift < 8; shift++) {
+    const lengths = Array(258).fill(0);
+    lengths[256] = 1; lengths[65] = 2; lengths[257] = n;
+    if (n === 3) lengths[66] = 3;
+    const bits = new Bits(), [literal, back] = dynamicHeader(bits, 1, lengths, far);
+    for (let i = 0; i < 25000; i++) bits.code(literal[65]);
+    for (let i = 0; i < shift; i++) if (n === 3) bits.code(literal[66]); else bits.code(literal[257]).code(back[0]); // 3 bits, so that the end comes to lie everywhere
+    const data = bits.code(literal[257]).code(back[2]).code(literal[256]).done(), { output } = reference(data, 'raw');
+    for (const piece of [1, data.length]) { const got = run(new Inflater(), data, 'raw', { piece: () => piece }); assert(got.kind === 'done' && got.output.equals(output), `a length of ${n} bits after ${shift} others, ${piece} bytes at a time: ${got.kind}`); }
+  }
+});
+
 test('two inflaters do not know of each other', () => {
   const [a, b] = [new Inflater(), new Inflater()], plains = [r.bytes(200000), r.bytes(200000)], got = [[], []];
   const data = plains.map((plain) => zlib.deflateSync(plain)), at = [0, 0], over = [false, false];
