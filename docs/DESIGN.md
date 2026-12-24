@@ -82,11 +82,11 @@ The references are Node's zlib, which is Chromium's fork, and, with `--python`, 
 
 ## Streams
 
-`inflateStream` is not a `TransformStream`, because a transformer cannot wait: it must enqueue everything a chunk expands to, and a chunk of 64 KiB can expand to 64 MiB. Instead the readable side pulls. One pull runs steps until there is output, and a write settles when its chunk has been used up. Reader and writer may both live in microtasks for as long as there is data, so after 64 full steps the event loop gets a turn, or no timer could ever stop a bomb. The two sides meet in a one-place handoff with no queue.
+`inflateStream` is not a `TransformStream`, because a transformer cannot wait: it must enqueue everything a chunk expands to, and a chunk of 64 KiB can expand to 64 MiB. Instead the readable side pulls. One pull runs steps until there is output, and a write settles when its chunk has been used up. Reader and writer may both live in microtasks for as long as there is data, so after 64 full steps the event loop gets a turn, or no timer could ever stop a bomb. The two sides share the chunk that is being written, and there is no queue.
 
-With `onTrailing`, the stream settles before what follows it is handed over. If that were left to the promises, their order would decide whether an error in `onTrailing` spoils a sound stream, and the engines do not agree on that order.
+With `onTrailing`, the stream settles before what follows it is handed over, and the write whose chunk held the end hands it over itself. So whatever goes wrong there is that write's error by construction. If that were left to the promises, their order would decide whether an error in `onTrailing` spoils a sound stream, and the engines do not agree on that order.
 
-Instances behind `inflateSync` and the streams are reused, up to four idle ones. They are never handed out, so no caller can keep one that has gone on to another stream. Inside `lib/zlibwasm.js` the stream code has to see to that itself: after every wait it asks whether it still has its inflater.
+Instances behind `inflateSync` and the streams are reused, up to four idle ones. They are never handed out, so no caller can keep one that has gone on to another stream. Inside `lib/zlibwasm.js` the stream code has to see to that itself: there are two places where it waits, and after either it goes back to the top of its one loop, which asks whether it still has its inflater.
 
 ## How it is tested
 

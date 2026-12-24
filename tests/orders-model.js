@@ -14,7 +14,7 @@
  *   ['out', text]      a chunk of output, for one read
  *   ['fail', code]
  *   ['end', result]    the end, when the input has ended as well
- *   ['over', result, parts]  the end; onTrailing gets the parts
+ *   ['over', result, rest]  the end; onTrailing gets the rest of the chunk
  */
 export function script(inflater, { input, end, ends, options, file, format, sink, chunks }) {
   const ops = [], text = (bytes) => Buffer.from(bytes).toString('latin1');
@@ -48,9 +48,9 @@ export function script(inflater, { input, end, ends, options, file, format, sink
     while (!chunk.length) if (!take()) { ops.push(member ? ['fail', 'TRUNCATED'] : ['end', `${consumed}/${produced}`]); return ops; }
     chunk = chunk.subarray(inflater.push(chunk));
   }
-  const result = `${consumed}/${produced}`, parts = [inflater.unread, chunk].filter((part) => part.length).map(text);
-  if (sink) { ops.push(['over', result, parts]); return ops; }
-  while (!parts.length) { if (!take()) { ops.push(['end', result]); return ops; } if (chunk.length) break; }
+  const result = `${consumed}/${produced}`, rest = text(inflater.unread) + text(chunk);
+  if (sink) { ops.push(['over', result, rest]); return ops; }
+  while (!rest) { if (!take()) { ops.push(['end', result]); return ops; } if (chunk.length) break; }
   ops.push(['fail', 'TRAILING_DATA']);
   return ops;
 }
@@ -69,7 +69,7 @@ export const begin = (world) => {
   if (world.script[0]?.[2] === 'refused') fail(m, world.script[0][1]);
   return m;
 };
-const clone = (m) => ({ ...m, p: { ...m.p }, q: [...m.q], reads: [...m.reads], buf: [...m.buf], abort: m.abort && { ...m.abort }, sink: m.sink && { ...m.sink, parts: [...m.sink.parts] } });
+const clone = (m) => ({ ...m, p: { ...m.p }, q: [...m.q], reads: [...m.reads], buf: [...m.buf], abort: m.abort && { ...m.abort }, sink: m.sink && { ...m.sink } });
 export const key = (m) => JSON.stringify({ ...m, p: Object.keys(m.p).sort().map((id) => id + m.p[id]) });
 
 function fail(m, e) {
@@ -109,7 +109,7 @@ export function moves(world, m) {
     const data = world.chunks[Number(n.fly.slice(5))];
     if (n.fly === 'close') return;
     const bad = n.fly === 'bad' || n.fly === n.gone;
-    if (n.over) n.sink = { parts: bad || !data.length ? [] : [Buffer.from(data).toString('latin1')], busy: false, what: bad ? '!TypeError' : 'ok' }; // the writer's own affair
+    if (n.over) n.sink = { rest: bad ? '' : Buffer.from(data).toString('latin1'), busy: false, what: bad ? '!TypeError' : 'ok' }; // the writer's own affair
     else if (bad) fail(n, 'TypeError');
   });
   if (m.w === 'erroring' && !m.fly) move((n) => {
@@ -128,22 +128,23 @@ export function moves(world, m) {
   if (m.abort && !m.abort.told) move((n) => { n.abort.told = true; fail(n, n.abort.reason); });
   // onTrailing
   if (m.sink && !m.sink.busy) move((n) => {
-    if (!n.sink.parts.length) { const { what } = n.sink; n.sink = null; return written(n, what); }
-    n.trail += n.sink.parts.shift();
+    if (!n.sink.rest) { const { what } = n.sink; n.sink = null; return written(n, what); }
+    n.trail += n.sink.rest;
+    n.sink.rest = '';
     if (n.calls++ !== world.nth || world.sink === 'ok') return undefined;
-    if (/^(throws|rejects)$/.test(world.sink)) { n.sink = { parts: [], busy: false, what: '!S' }; return undefined; }
+    if (/^(throws|rejects)$/.test(world.sink)) { n.sink = { rest: '', busy: false, what: '!S' }; return undefined; }
     if (/^(never|late!?)$/.test(world.sink)) { n.sink.busy = true; return undefined; }
     return act(world, n, world.sink);
   });
   // the decoder, which works only when somebody reads
   if (m.run && !m.pulling && !m.over && m.reads.length && !m.buf.length) move((n) => { n.pulling = true; });
   if (m.run && m.pulling && !m.wait && !m.over) {
-    const [op, what, parts] = world.script[m.pc], gone = m.gone && m.gone === m.fly;
+    const [op, what, rest] = world.script[m.pc], gone = m.gone && m.gone === m.fly;
     if (gone && m.taken) move((n) => fail(n, 'TypeError')); // sooner, if part of the chunk was still to be read
     if (op === 'out') move((n) => { n.pc++; n.pulling = false; if (n.reads.length) n.p[n.reads.shift()] = `=${what}`; else n.buf.push(what); });
     if (op === 'fail') move((n) => fail(n, what));
     if (op === 'end') move((n) => succeed(n, what));
-    if (op === 'over') move((n) => { if (gone) return fail(n, 'TypeError'); n.pc++; n.over = true; n.taken = ''; n.sink = { parts: [...parts], busy: false, what: 'ok' }; return succeed(n, what); });
+    if (op === 'over') move((n) => { if (gone) return fail(n, 'TypeError'); n.pc++; n.over = true; n.taken = ''; n.sink = { rest, busy: false, what: 'ok' }; return succeed(n, what); });
     if (op === 'take' && m.taken) move((n) => (gone ? fail(n, 'TypeError') : written(n, 'ok')));
     if (op === 'take' && !m.taken && m.fly) move((n) => { if (gone) return fail(n, 'TypeError'); n.pc++; if (n.fly !== 'close') n.taken = n.fly; return undefined; });
   }
@@ -203,7 +204,7 @@ function act(world, m, event) {
     }); break;
     case 'V': if (!has('w')) once('V', () => { m.p[`writer${m.writers++}`] ??= '!TypeError'; }); break;
     case 'D': once('D', () => { const last = world.chunks.slice(0, m.written).findLastIndex((c) => c.length); if (!m.p[`write${last}`]) m.gone = `write${last}`; }); break;
-    case 'T': if (m.sink?.busy) { m.sink.busy = false; if (world.sink === 'late!') m.sink = { parts: [], busy: false, what: '!S' }; } break;
+    case 'T': if (m.sink?.busy) { m.sink.busy = false; if (world.sink === 'late!') m.sink = { rest: '', busy: false, what: '!S' }; } break;
     case 'L': m.wait = false; break;
     default: // 'O' is not about this stream
   }
