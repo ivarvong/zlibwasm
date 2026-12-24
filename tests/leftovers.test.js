@@ -1,0 +1,158 @@
+// The functions that take a whole buffer share inflaters and blocks of memory, and hand out memory that nobody has cleaned.
+// Here all of that is full of other people's bytes, and calls break off wherever they can. Nobody may see any of it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+import { random } from './streams.js';
+
+const given = /** @type {any} */ (globalThis), Real = Uint8Array, wasm = new WebAssembly.Module(fs.readFileSync(new URL('../lib/inflate.wasm', import.meta.url)));
+const typed = Object.getPrototypeOf(Uint8Array.prototype), full = () => new RangeError('Maximum call stack size exceeded');
+
+/**
+ * A library of its own, where every operation that an engine may refuse for want of stack or memory first asks `world.at`.
+ * New memory is full of 0xee, and `soil` fills what is kept with 0xdd.
+ */
+async function world() {
+  const it = { count: 0, fails: -1, where: '', armed: false, after: false, kept: /** @type {any} */ (undefined) };
+  /** @param {string} what @param {() => any} run */
+  const at = (what, run) => {
+    if (!it.armed) return run();
+    const fails = it.count++ === it.fails;
+    if (fails) it.where = what;
+    if (fails && !it.after) throw full();
+    const result = run();
+    if (fails) throw full();
+    return result;
+  };
+  const library = await import(new URL(`../lib/zlibwasm.js?leftovers`, import.meta.url).href);
+  library.provide(() => wasm);
+  const { WeakRef: Ref, Buffer: { allocUnsafeSlow } } = given, { Instance } = WebAssembly, owners = [[typed, 'set'], [typed, 'subarray'], [typed, 'slice'], [Buffer.prototype, 'subarray'], [Array.prototype, 'push'], [Array.prototype, 'pop']];
+  const own = owners.map(([owner, key]) => Object.getOwnPropertyDescriptor(owner, key));
+  const replaced = {
+    WeakRef: class { constructor(/** @type {any} */ target) { return at('new WeakRef', () => { it.kept = target; return this; }); } deref() { return at('deref', () => it.kept); } },
+    // Bun does not ask for the Proxy, so there only what it fills is new
+    Uint8Array: new Proxy(Real, { construct: (target, args, self) => at(`new Uint8Array(${typeof args[0]})`, () => Reflect.construct(target, args, self)) }),
+  };
+  const Watched = /** @type {any} */ (class {
+    constructor(/** @type {any[]} */ ...args) {
+      const { exports } = at('new Instance', () => Reflect.construct(Instance, args));
+      this.exports = Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value === 'function' ? (/** @type {any[]} */ ...args) => at(name, () => value(...args)) : value]));
+    }
+  });
+  const arm = () => {
+    it.count = 0;
+    Object.assign(given, replaced);
+    Buffer.allocUnsafeSlow = (size) => at('allocUnsafeSlow', () => Buffer.from(new ArrayBuffer(size)).fill(0xee));
+    owners.forEach(([owner, key], i) => { const real = own[i]?.value; Object.defineProperty(owner, key, { ...own[i], value(/** @type {any[]} */ ...args) { return at(key, () => Reflect.apply(real, this, args)); } }); });
+    WebAssembly.Instance = Watched;
+    it.armed = true;
+  };
+  const disarm = () => {
+    it.armed = false;
+    owners.forEach(([owner, key], i) => { if (own[i]) Object.defineProperty(owner, key, own[i]); else delete owner[key]; });
+    Buffer.allocUnsafeSlow = allocUnsafeSlow;
+    WebAssembly.Instance = Instance;
+    given.WeakRef = Ref;
+    given.Uint8Array = Real;
+  };
+  return {
+    library, it,
+    /** What `call` returns or throws, if the operation number `fails` breaks off, before or after it was done. @param {() => any} call */
+    run(call, fails = -1, after = false) {
+      Object.assign(it, { fails, after, where: '' });
+      arm();
+      try { return { result: call() }; } catch (error) { return { error }; } finally { disarm(); }
+    },
+    soil() { for (const block of it.kept ?? []) block?.fill(0xdd); },
+  };
+}
+
+const { library, it, run, soil } = await world(), r = random(77), SIZES = [0, 1, 300, 56 * 1024 - 1, 65535, 65536, 65537, 131072, 200000, 2 ** 20 + 1];
+/** What is in it says whose it is: half of all bytes belong to one side, and half to the other. */
+const text = (/** @type {number} */ size, /** @type {number} */ side) => Buffer.alloc(size, r.bytes(1 + r(5000)).map((byte) => (byte & 0x5f) | side));
+const claim = (/** @type {Buffer} */ file, /** @type {number} */ size) => { file = Buffer.from(file); file.writeUInt32LE(size, file.length - 4); return file; };
+
+/** Calls of every kind, sound and not, and what must come of them: bytes, a number, or the code of an error. */
+function calls(/** @type {number} */ size, /** @type {number} */ side) {
+  const { inflateSync, gunzipSync, crc32, adler32 } = library, plain = text(size, side), options = { level: r.pick([0, 1, 6, 9]), strategy: r.pick([0, 0, zlib.constants.Z_FIXED]) };
+  const data = zlib.deflateSync(plain, options), raw = zlib.deflateRawSync(plain, options), file = zlib.gzipSync(plain, options), behind = Buffer.concat([data, text(20000, side)]), twice = Buffer.concat([plain, plain]);
+  const bad = Buffer.from(data), at = data.length - 1 - r(Math.min(4, data.length)), shared = new Uint8Array(new SharedArrayBuffer(data.length));
+  bad[at] ^= 1;
+  shared.set(data);
+  const flate = (/** @type {any} */ input, /** @type {any} */ options = {}, format = 'zlib') => () => inflateSync(input, format, options).output;
+  return /** @type {[string, () => any, any][]} */ ([
+    ['plain', flate(data), plain], ['raw', flate(raw, {}, 'raw'), plain], ['a Uint8Array', flate(new Real(data)), plain], ['shared', flate(shared), plain],
+    ['followed', flate(behind), plain], ['offset', flate(Buffer.concat([behind, data]), { offset: behind.length, maxOutput: size }), plain],
+    ['sized', flate(data, { expectedSize: size }), plain], ['sized, and followed', flate(behind, { expectedSize: size }), plain],
+    ['too small a size', flate(data, { expectedSize: Math.max(size - 1, 0) }), size ? 'SIZE_MISMATCH' : plain], ['too large a size', flate(data, { expectedSize: size + 1 }), 'SIZE_MISMATCH'],
+    ['a limit', flate(data, { maxOutput: Math.max(size - 1, 0) }), size ? 'OUTPUT_LIMIT' : plain], ['cut', flate(data.subarray(0, -1 - r(3))), 'TRUNCATED'], ['turned', flate(bad), 'CORRUPT'],
+    ['a file', () => gunzipSync(file), plain], ['two members', () => gunzipSync(Buffer.concat([file, file])), twice], ['padded', () => gunzipSync(Buffer.concat([file, Buffer.alloc(9), file, Buffer.alloc(5)])), twice],
+    ['a large one, and one of a byte', () => gunzipSync(Buffer.concat([file, zlib.gzipSync(Buffer.of(side))])), Buffer.concat([plain, Buffer.of(side)])],
+    ...[0, size - 1, size + 1, 2 * size, 2 ** 25].filter((n) => n >= 0 && n !== size).map((n) => /** @type {any} */ ([`a claim of ${n}`, () => gunzipSync(claim(file, n)), 'CORRUPT'])),
+    ['junk behind', () => gunzipSync(Buffer.concat([file, Buffer.from('junk')])), 'TRAILING_DATA'], ['crc32', () => crc32(data), zlib.crc32(data)], ['adler32', () => adler32(plain), data.readUInt32BE(data.length - 4)],
+  ]);
+}
+
+/** @param {{ result?: any, error?: any }} got @param {any} expected @param {string} what */
+function check({ result, error }, expected, what) {
+  if (typeof expected === 'string') return assert.equal(error?.code, expected, what);
+  if (error) throw new Error(what, { cause: error });
+  if (typeof expected === 'number') return assert.equal(result, expected, what);
+  assert(expected.equals(result), `${what}: the bytes differ, the first at ${expected.findIndex((/** @type {number} */ byte, /** @type {number} */ i) => byte !== result[i])}`);
+  assert(result.constructor === Real && result.byteOffset === 0 && result.buffer.byteLength === expected.length, `${what}: not an array of its own`);
+}
+
+test('no call shows anything of another, or of memory as it was, whatever the sizes and claims', async () => {
+  const held = /** @type {[any, Buffer, string][]} */ ([]);
+  for (const size of [...SIZES, ...SIZES]) for (const [name, call, expected] of calls(size, held.length % 2 && 0x80)) {
+    soil();
+    const got = run(call);
+    check(got, expected, `${name}, ${size} bytes`);
+    if (Buffer.isBuffer(expected)) held.push([got.result, expected, `${name}, ${size} bytes, some calls later`]);
+  }
+  soil();
+  for (const [result, expected, what] of held) check({ result }, expected, what);
+  assert.equal(new Set(held.map(([{ buffer }]) => buffer)).size, held.length);
+});
+
+test('a call that breaks off, wherever it may, leaves nothing for the next', async () => {
+  const seen = new Set();
+  let broken = 0;
+  const next = [300, 300, 70000, 70000].flatMap((size) => calls(size, 0)), first = [300, 200000].flatMap((size) => calls(size, 0x80));
+  for (const [name, call, wanted] of first) {
+    run(call);
+    run(call); // now nothing is made that is not made each time
+    const { count } = it, all = Math.min(count, 40);
+    for (const after of [false, true]) for (let i = 0; i < all; i++) {
+      // the first ones and the last ones, and some of those between
+      const fails = count === all || i < 24 ? i : i < 34 ? count - 1 - (i - 24) : r(count);
+      soil();
+      if (r(8) === 0) it.kept = undefined;
+      const got = run(call, fails, after), broke = `${name}, broken off ${after ? 'after' : 'at'} ${it.where} (${fails})`;
+      assert(it.where, `${name}: ${fails} of ${count}`);
+      seen.add(it.where);
+      broken++;
+      if (!(got.error instanceof RangeError)) check(got, wanted, broke); // no room for what a claim says: then it goes on without
+      for (let j = 0; j < 5; j++) { const [then, other, expected] = r.pick(next); check(run(other), expected, `${then}, after ${broke}`); }
+    }
+  }
+  assert(broken > 1000);
+  for (const place of ['set', 'subarray', 'slice', 'push', 'pop', 'allocUnsafeSlow', 'deref', 'begin', 'commit', 'skip', 'start', 'step', 'crc32', 'adler32']) assert(seen.has(place), place);
+});
+
+test('a view that lies about its length gets nothing but its own bytes', () => {
+  // 4,000 bytes stored, but none of them are there: what is behind the header in the inflater is what was there before
+  const header = [1, 0xa0, 0x0f, 0x5f, 0xf0], secret = zlib.deflateSync(text(60000, 0x80), { level: 0 }), lying = (/** @type {Uint8Array} */ view) => Object.defineProperty(view, 'length', { value: 4005 });
+  const { Inflater, crc32, gunzipSync, inflateSync } = library;
+  for (const view of [new Real(header), Buffer.from(header)]) {
+    run(() => inflateSync(secret, 'zlib'));
+    check(run(() => inflateSync(lying(view), 'raw')), 'TRUNCATED', 'inflateSync');
+  }
+  const member = Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0]), Buffer.from(header)]), inflater = new Inflater();
+  run(() => inflateSync(secret, 'zlib'));
+  check(run(() => gunzipSync(Object.defineProperty(new Real(member), 'length', { value: member.length + 4008 }))), 'TRUNCATED', 'gunzipSync');
+  assert.equal(inflater.push(lying(new Real(header))), 5);
+  assert.equal(inflater.unread.length, 5);
+  for (const view of [new Real(header), Buffer.from(header)]) check(run(() => crc32(lying(view))), zlib.crc32(Buffer.from(header)), 'crc32'); // and does not wait for the rest for ever
+});
