@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as zlibwasm from 'zlibwasm';
 import { constants } from '../tools/wat.js';
 
@@ -97,4 +100,24 @@ test('the speeds in the README are those in bench/results.txt, and so is what it
   const [, least, most] = /is ([\d.]+) to ([\d.]+) times as fast as Node/.exec(readme).map(Number), ratios = ['machine code', 'machine code, gzip', 'JSON lines', 'text'].flatMap(times);
   assert.deepEqual([Math.min(...ratios).toFixed(1), Math.max(...ratios).toFixed(1)], [least, most].map((n) => n.toFixed(1)));
   assert(Math.min(...times('streams')) >= Number(/small streams ([\d.]+) times or more/.exec(readme)[1]));
+});
+
+test('the profiler finds the library in a folder with a space in its name', { skip: 'Bun' in globalThis && 'needs the profiler of Node' }, () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'zlibwasm with a space ')), out = path.join(folder, 'profile');
+  try {
+    for (const name of ['package.json', 'src', 'lib', 'tools', 'bench', 'tests/streams.js']) fs.cpSync(new URL(name, root), path.join(folder, name), { recursive: true });
+    node(path.join(folder, 'bench/profile.js'), '--only=zeros', '--seconds=0.01', `--out=${out}`);
+    assert(fs.readdirSync(out).length > 0);
+  } finally { fs.rmSync(folder, { recursive: true }); }
+});
+
+test('the benchmark does not take a short sample of machine code for a whole one', () => {
+  // as where Node is a small program that loads libnode.so
+  const script = (only) => `
+    Object.defineProperty(process, 'execPath', { value: ${JSON.stringify(fileURLToPath(new URL('build.js', root)))} });
+    const { workloads } = await import('./bench/workloads.js');
+    try { console.log(workloads({ only: '${only}', scale: 1 / 64 }).length); } catch (error) { console.log(error.message); }`;
+  assert.match(node('--input-type=module', '--eval', script('machine code')), /build\.js is too small/);
+  assert.match(node('--input-type=module', '--eval', script('small streams')), /build\.js is too small/);
+  assert.equal(node('--input-type=module', '--eval', script('zeros')), '1\n'); // needs none
 });

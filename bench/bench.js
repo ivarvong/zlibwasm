@@ -69,7 +69,7 @@ const slowCodes = (bits) => { // no telling which one is next, and only the shor
 };
 const hostile = {
   'text': zlib.deflateRawSync(text(MiB)),
-  'machine code': zlib.deflateRawSync(executable.subarray(0, MiB)),
+  'machine code': zlib.deflateRawSync(executable().subarray(0, MiB)),
   'empty blocks, fixed code': fill(new Bits(), (bits) => bits.put(0, 1).put(1, 2).put(0, 7)),
   'empty blocks, full tables': fill(new Bits(), emptyBlock),
   'blocks that just pay for pairs': (() => { // each a bit longer than TRIAL in src/inflate.wat

@@ -9,11 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Session } from 'node:inspector/promises';
 import { PerformanceObserver } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MiB, workloads } from './workloads.js';
 
 const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? otherwise;
-const out = option('out', 'profile'), root = path.resolve(option('lib', new URL('..', import.meta.url).pathname)), seconds = Number(option('seconds', 2));
+const out = option('out', 'profile'), root = path.resolve(option('lib', fileURLToPath(new URL('..', import.meta.url)))), seconds = Number(option('seconds', 2));
 const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 fs.mkdirSync(out, { recursive: true });
 
