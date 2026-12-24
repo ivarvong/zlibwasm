@@ -3,6 +3,9 @@
 // people's bytes that we could think of, one by one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
+import { Inflater } from '../lib/index.js';
+import { assemble, expand, parse } from '../tools/wat.js';
 import { boundsChecked } from './bounds.js';
 import { Opened, calls, campaign, play, reaching, reachingJoined, shrink, source } from './states.js';
 import { random, reference } from './streams.js';
@@ -47,6 +50,28 @@ test('and that would be noticed at each of the places that check it', () => {
   for (const { index, 0: text, 1: bound } of places) {
     const planted = source.slice(0, index) + text.replace(bound, `${bound}-1`) + source.slice(index + text.length);
     assert.throws(() => reachBack(Opened.from(Opened.module(planted))), assert.AssertionError, `nobody notices ${text} at ${index}`);
+  }
+});
+
+test('a call that breaks off inside the module, as for want of stack, leaves nothing for the next stream', () => {
+  // An engine may throw a RangeError wherever a function is entered. Here the $fuse says at which entry.
+  const tree = parse(expand(source)), head = (x) => !Array.isArray(x) || ['export', 'param', 'result', 'local'].includes(x[0]);
+  for (const field of tree[0]) if (field[0] === 'func') field.splice(field.findIndex((x) => !head(x)), 0, ...parse('(global.set $fuse (i32.sub (global.get $fuse) (i32.const 1))) (if (i32.eqz (global.get $fuse)) (then (unreachable)))'));
+  tree[0].push(...parse('(global $fuse (export "fuse") (mut i32) (i32.const 0))'));
+  const planted = new WebAssembly.Module(assemble(tree)), make = () => { const { exports } = new WebAssembly.Instance(planted); return { inflater: new Inflater(exports), fuse: exports.fuse }; };
+  const next = zlib.deflateSync('the next stream'), before = [zlib.gzipSync('a stream that comes before the next stream'), Buffer.concat([zlib.deflateSync(Buffer.from('a stream with codes of its own '.repeat(20))), Buffer.from('and more')])];
+  let { inflater, fuse } = make();
+  for (const [i, data] of before.entries()) for (let entry = 1, burnt = true; burnt; entry++) {
+    fuse.value = entry;
+    try { inflater.push(data); inflater.start(i ? 'zlib' : 'gzip'); inflater.step(); } catch (error) { assert(error instanceof WebAssembly.RuntimeError); }
+    // what `release` in lib/zlibwasm.js does, and one that breaks off there is not used again
+    try { inflater.reset(); } catch { ({ inflater, fuse } = make()); continue; } finally { burnt = fuse.value <= 0; fuse.value = 0; }
+    assert.equal(inflater.unread.length, 0);
+    inflater.push(next);
+    inflater.start('zlib');
+    assert.equal(inflater.step(), 'done');
+    assert.equal(Buffer.from(inflater.output).toString(), 'the next stream', `after breaking off at entry ${entry}`);
+    inflater.reset();
   }
 });
 

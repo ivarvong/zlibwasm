@@ -176,6 +176,18 @@ test('nor is one that is detached behind the end, before the stream has seen it'
   for (const promise of [writing, result, reader.read()]) await assert.rejects(soon(promise), { name: 'TypeError', message: 'the ArrayBuffer of a chunk was detached or resized before its write had settled' });
 });
 
+test('a call that runs out of stack, wherever it does, leaves nothing behind for the next', () => {
+  const two = Buffer.concat([file, file]), check = zlib.crc32(large), calls = [() => same(inflateSync(stored, 'zlib').output, large), () => same(gunzipSync(two), Buffer.concat([text, text])), () => assert.equal(crc32(large), check)];
+  for (const call of calls) for (let size = 0; size < 6; size++) {
+    let failed = 0;
+    // each level that has caught the error tries again, with a little more room than the one before
+    const deeper = (...args) => { try { deeper(...args); } catch (error) { if (!(error instanceof RangeError)) throw error; failed++; call(); } };
+    deeper(...Array(size).fill(0));
+    assert(failed > 1);
+    calls.forEach((other) => other());
+  }
+});
+
 test('an error that is not about the data comes out as it is', async () => {
   const { Instance } = WebAssembly, broken = Object.assign(new RangeError('Maximum call stack size exceeded'), { code: 'OUTPUT_LIMIT' }), fail = () => { throw broken; };
   const four = Array.from({ length: 4 }, () => inflateStream('zlib')); // whatever is idle is in use now
