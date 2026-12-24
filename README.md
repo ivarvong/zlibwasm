@@ -179,6 +179,7 @@ node tests/fuzz.js --seconds=60 --seed=1 --bounds    # with every memory access 
 node tests/evolve.js --seconds=60 --seed=1           # led by coverage, and with a limit on the work per step
 node tests/states.js --seconds=60 --seed=1           # random calls, on an inflater with a past and a new one
 node tests/fuzz-streams.js --seconds=60 --seed=1     # random readers and writers of the web streams
+node tests/orders.js                                 # every order of reads, writes, aborts and cancels, up to a bound
 node tests/engines.js --seconds=60 --seed=1          # every compiler tier of V8; with --also=bun, of JavaScriptCore too
 node tests/exhaustive.js                             # every stream of whole small worlds, against a decoder written from the RFCs
 node tests/big.js                                    # streams of 9 GiB
