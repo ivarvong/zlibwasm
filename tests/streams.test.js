@@ -353,10 +353,10 @@ async function turnsIn(run, ms = 0) {
 
 test('the event loop gets a turn for every 2 MiB, and not after each step, or for every 2 ms, if that is less', async () => {
   // a turn is cheap in Node, but not everywhere
-  const data = zlib.deflateSync(Buffer.alloc(2 ** 25)); // 586 steps
-  for (const [ms, least, most] of [[0, 16, 20], [0.02, 16, 20], [1, 290, 300], [3, 580, 590]]) {
+  const zeros = zlib.deflateSync(Buffer.alloc(2 ** 25)), stored = zlib.deflateSync(Buffer.alloc(2 ** 24), { level: 0 }); // what goes in counts as well as what comes out
+  for (const [data, ms, least, most] of /** @type {const} */ ([[zeros, 0, 16, 20], [stored, 0, 15, 20], [zeros, 0.02, 16, 20], [zeros, 1, 290, 300], [zeros, 3, 580, 590]])) { // zeros take 586 steps
     const turns = await turnsIn(async () => { const { writer, reader } = quiet(inflateStream('zlib')); writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await soon(reader.read())).done); }, ms);
-    assert(turns >= least && turns <= most, `${turns} turns for 32 MiB, at ${ms} ms for each step`);
+    assert(turns >= least && turns <= most, `${turns} turns for ${data === zeros ? 'zeros' : 'stored data'}, at ${ms} ms for each step`);
   }
 });
 
