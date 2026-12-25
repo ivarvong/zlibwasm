@@ -175,12 +175,8 @@ export const EQUIVALENT = {
     [/^multiply$/, /^>>$/, /return product/, 'it is made unsigned at the end'],
   ],
   entry: [
-    [/^(serve|ask|tick)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(share\.left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
+    [/^(lane|serve|ask)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
     [/^ask$/, /^[+-]1$/, /postMessage\(0\)/, 'nobody reads the message'],
-    [/^tick$/, /^(always|true)$/, /^(message\.late|\(?!message \|\| message\.late\)?) in if/, 'then the turn begins with a timer that has come ahead of its message, and nobody waits for that any more'],
-    [/^tick$/, /^inverted$/, /^message\.late in if/, 'the same'],
-    [/^tick$/, /^never$/, /^message in if/, 'the same'],
-    [/^tick$/, /^never$/, /^waiting\.length in free/, 'whoever waits has found the share used up, and it is renewed only where they are served, until it is used up again'],
   ],
   workerd: [
     [/^$/, /^[+-]1$/, /^0 in let turns = 0.* #[12]$/, 'only differences of these are looked at'],
