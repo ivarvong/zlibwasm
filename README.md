@@ -198,7 +198,7 @@ On 15 other files, set aside before the last round of tuning and raced after it,
 
 ## Where it runs
 
-Tested on Node 22 and 24, Bun 1.4, workerd (the open-source engine of Cloudflare Workers, as of December 2026) and WebKitGTK 2.52 (Safari's engine). ARM64 was tested only in an emulator. Not yet tested: Chrome, Firefox, Deno, and Cloudflare's own network.
+Tested on Node 22 and 24, Bun 1.4, workerd (the open-source engine of Cloudflare Workers, as of December 2026), WebKitGTK 2.52 (Safari's engine), and WebKit on an iPhone, in a page and in a worker. Other ARM64 machines were tested only in an emulator. Not yet tested: Chrome, Firefox, Deno, and Cloudflare's own network.
 
 It needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4 or later) and a little-endian machine, which nearly all are (not IBM Z).
 
