@@ -167,6 +167,7 @@ export const EQUIVALENT = {
     [/^collect$/, /^no-default$/, /^expected = -1 in/, 'undefined is not >= 0 either'],
     [/^collect$/, /^always/, /^expected >= 0 in/, 'there is no array of -1 bytes, and then a block is made as if nobody had asked for one'],
     [/^Inflater$/, /^([+-]1|<=)$/, /^(10|<) in .*#result\[i\]/, 'the last number is not used here'],
+    [/^pull$/, /^always$/, /^running in if \(running && output/, 'the platform refuses it, and nobody is left to hear of that'],
     [/^pull$/, /^(true|always)$/, /^\(?running\)? in while/, 'the inflater is gone by then, and the error that follows has nobody to hear it'],
     [/^(stream|pull)$/, /^([+-]1|>)$/, /^(0|65536|16384|>=) in .*work( \+?=|\) >=| >=)/, 'the event loop gets its turn a little earlier or later'],
     [/./, /^[+-]1$/, /^22 in const MUCH/, 'where exactly a stream stops to count as a small one is a matter of taste'],
@@ -184,8 +185,8 @@ export const EQUIVALENT = {
     [/^serve$/, /^[+-]1$/, /^(0 in let timer = false, turns = 0|16 in const PATIENCE)/, 'a message more or less before a timer'],
   ],
   workerd: [
-    [/^$/, /^[+-]1$/, /^0 in let turns = 0.* #[12]$/, 'only differences of these are looked at'],
-    [/^$/, /^\+1$/, /^0 in let turns = 0.* #3$/, 'whole numbers are taken off again'],
+    [/^$/, /^[+-]1$/, /^0 in let turns = 0.* #[123]$/, 'only differences of the first two are looked at, and the crowd is soon as large as it is'],
+    [/^$/, /^\+1$/, /^0 in let turns = 0.* #4$/, 'whole numbers are taken off again'],
     [/^$/, /^-1$/, /^65536 in const STEPS/, 'a matter of a few bytes'],
     [/^$/, /^[+-]1$/, /^0 in let sharing = 0, more = 0; #2/, 'set ahead of any use'],
     [/^$/, /^\+1$/, /^(0\.618034 in spread|0 in free\(\))/, 'whole numbers are taken off again; and a share of one byte is none'],
