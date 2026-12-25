@@ -50,7 +50,7 @@ const STREAMS = {
     return { streams };
   },
   async 'checksums, by the bit and by the vector'() {
-    for (const n of [0, 1, 31, 599, 600, 601, 5552, 5553, 70001]) { const data = text(n); if (crc32(data) !== rfc.crc32(data) >>> 0 || adler32(data) !== rfc.adler32(data) >>> 0) fail(`${n} bytes`); }
+    for (const n of [0, 1, 31, 599, 600, 601, 5504, 5505, 70001]) { const data = text(n); if (crc32(data) !== rfc.crc32(data) >>> 0 || adler32(data) !== rfc.adler32(data) >>> 0) fail(`${n} bytes`); }
     return {};
   },
   async 'whatever a page can take a stream from, and pipe it through'() {

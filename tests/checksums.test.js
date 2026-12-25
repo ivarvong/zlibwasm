@@ -31,15 +31,15 @@ const SEEDS = { crc32: [0, 0xdeadbeef, 0xffffffff], adler32: [1, 0xfff0fff0, 0xf
 const KINDS = [['crc32', crcs], ['adler32', adlers]];
 
 test('every length up to 3000 at every alignment', () => {
-  for (const [kind, naive] of KINDS) for (let align = 0; align < 32; align++) {
+  for (const [kind, naive] of KINDS) for (let align = 0; align < 64; align++) {
     const seed = SEEDS[kind][align % 3], data = Object.values(DATA)[align % 7 < 5 ? 0 : align % 7 - 4], at = c.WB + 1000 + align, expected = naive(data.subarray(0, 3000), seed);
     data.copy(memory, at);
-    for (let n = 1; n <= 3000; n++) if (wasm[kind](seed, at, n) >>> 0 !== expected[n]) assert.fail(`${kind} of ${n} bytes at ${align} mod 32, seed ${seed}`);
+    for (let n = 1; n <= 3000; n++) if (wasm[kind](seed, at, n) >>> 0 !== expected[n]) assert.fail(`${kind} of ${n} bytes at ${align} mod 64, seed ${seed}`);
   }
 });
 
 test('around every border: the shortest folded data, chunks, blocks, a full input region', () => {
-  const borders = [c.FMIN, c.FHIST + c.FCHUNK, 2 * c.FCHUNK, 5552, 2 * 5552, 32768, 61072, 65536], near = [...new Set(borders.flatMap((n) => Array.from({ length: 81 }, (_, i) => n - 40 + i)))].filter((n) => n < 65577);
+  const borders = [c.FMIN, c.FHIST + c.FCHUNK, 2 * c.FCHUNK, 5504, 2 * 5504, 32768, 61072, 65536], near = [...new Set(borders.flatMap((n) => Array.from({ length: 81 }, (_, i) => n - 40 + i)))].filter((n) => n < 65577);
   for (const [kind, naive] of KINDS) for (const data of Object.values(DATA)) for (const seed of SEEDS[kind]) {
     const expected = naive(data, seed);
     for (const n of near) {

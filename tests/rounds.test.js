@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { Inflater } from '../lib/index.js';
-import { assemble, expand, parse } from '../tools/wat.js';
+import { assemble, constants, expand, parse } from '../tools/wat.js';
 import { Bits, dynamicHeader, random } from './streams.js';
 
 /** The module with a counter at each loop and each memory.copy, and what they say since the last time, as { 'function $label': rounds }. */
@@ -26,7 +26,7 @@ const { wasm, rounds } = (() => {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(assemble(tree)));
   return { wasm: exports, rounds: () => { const sums = {}; names.forEach((name, i) => { sums[name] = (sums[name] ?? 0) + exports[i].value; exports[i].value = 0; }); return sums; } };
 })();
-const inflater = new Inflater(wasm), r = random(12);
+const inflater = new Inflater(wasm), r = random(12), c = constants(fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'));
 
 /** Inflate all of `data` in whole steps. Returns the size of the output, the number of steps, and a function that says how many rounds the loops of these functions took. */
 function work(data, format, options) {
@@ -69,22 +69,38 @@ test('matches of up to 32 bytes: most take one entry, four a round, and longer o
   atMost(long.of('fast $chunk'), 20000 * 3.6);
 });
 
-test('matches: 32 bytes a round, or 9 to 16 if the distance is shorter than 16', () => {
-  for (const [distance, most] of [[40, 32], [16, 32], [1, 16], [3, 15], [5, 15], [9, 9]]) {
+test('matches: 64 bytes a round, or 9 to 16 if the distance is shorter than 16', () => {
+  for (const [distance, most] of [[40, 52], [16, 52], [1, 16], [3, 15], [5, 15], [9, 9]]) {
     const w = work(zlib.deflateRawSync(Buffer.alloc(1e6, r.bytes(distance)), { level: 9 }), 'raw');
-    atMost(w.of('fast $chunk'), 1.15 * 1e6 / most); // 258 is not a multiple of these
+    atMost(w.of('fast $chunk'), 1.15 * 1e6 / most); // 258 is not a multiple of these, and takes five of 64
     atMost(w.of('fast $round'), 1.05 * 1e6 / 258);
     atMost(w.of('step'), 1e6 / 40);
     atMost(w.steps, 19);
   }
 });
 
-test('checksums: 32 bytes a round, and none that nobody asked for', () => {
+test('a step ends where memory does, instead of going on byte by byte', () => {
+  const data = zlib.deflateRawSync(Buffer.alloc(3e6)), { WHIST, OUTCAP, FASTOUT } = c;
+  inflater.reset();
+  inflater.start('raw');
+  inflater.push(data);
+  inflater.step(); // this one ends in the middle of a match, at its budget
+  rounds();
+  let slow = 0;
+  for (let i = 0; i < 40; i++) {
+    assert.equal(inflater.step(), 'more');
+    assert(inflater.output.length > OUTCAP - FASTOUT - (i ? 0 : WHIST), `${inflater.output.length} bytes`);
+    slow += rounds()['step $next'];
+  }
+  atMost(slow, 257);
+});
+
+test('checksums: 32 bytes a round for CRC-32 and 64 for Adler-32, and none that nobody asked for', () => {
   const plain = r.bytes(1e6);
   for (const [format, data] of [['gzip', zlib.gzipSync(plain, { level: 0 })], ['zlib', zlib.deflateSync(plain, { level: 0 })]]) {
     const w = work(data, format), c = work(data, format, { inputCrc: true });
     atMost(w.of('crc32', 'crctab'), format === 'gzip' ? 1.5 * 1e6 / 32 : 0);
-    atMost(w.of('adler32'), format === 'zlib' ? 1.2 * 1e6 / 32 : 0);
+    atMost(w.of('adler32'), format === 'zlib' ? 1.2 * 1e6 / 64 : 0);
     atMost(c.of('crc32', 'crctab') - w.of('crc32', 'crctab'), 1.5 * 1e6 / 32);
     for (const { of, steps } of [w, c]) { atMost(of('crctab'), 2000); atMost(of('step'), 500); atMost(steps, 19); } // stored blocks go in one copy each
   }

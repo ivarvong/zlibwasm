@@ -134,7 +134,7 @@ function instrument() {
 
 /**
  * The most operations a step may take. The first number is for the tables of one block and for the end of a step,
- * where the careful path makes up to 388 bytes. See tests/work.test.js for streams that come near.
+ * where the careful path makes up to 420 bytes. See tests/work.test.js for streams that come near.
  */
 export const mostWork = (budget) => 90000 + 54 * budget;
 

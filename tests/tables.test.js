@@ -75,7 +75,7 @@ test('the numbers that the checksums rest on', () => {
 test('checksums of any length, where they change their method too', () => {
   const slow = (data, a = 1, b = 0) => { for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const near = (n) => Array.from({ length: 40 }, (_, i) => n - 20 + i);
-  const lengths = [...Array(80).keys(), ...near(c.FMIN), ...near(c.FMIN + c.FHIST), ...near(c.FHIST + c.FCHUNK), ...near(c.FHIST + 2 * c.FCHUNK), ...near(5552), ...near(65536)];
+  const lengths = [...Array(80).keys(), ...near(c.FMIN), ...near(c.FMIN + c.FHIST), ...near(c.FHIST + c.FCHUNK), ...near(c.FHIST + 2 * c.FCHUNK), ...near(5504), ...near(65536)];
   for (const data of [r.bytes(70000), Buffer.alloc(70000, 255), Buffer.alloc(70000)]) for (const n of lengths) {
     const part = data.subarray(n % 7, n % 7 + n), seed = r(2 ** 32);
     assert.equal(crc32(part, seed), zlib.crc32(part, seed), `crc32 of ${n}`);

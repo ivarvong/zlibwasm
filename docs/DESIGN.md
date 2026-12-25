@@ -26,17 +26,17 @@ node build.js --wat > inflate.wat && wat2wasm inflate.wat -o other.wasm && cmp o
 
 With the second levels a table of literals and lengths takes up to 2,340 entries, and one of distances up to 400. `tests/enough.js` finds these numbers by searching all complete codes, as zlib's `enough.c` does, and the tests decode streams with the codes that reach them.
 
-**Two codes in one entry.** The bits that index the table often hold more than one code, so one entry can stand for two literals, or for a whole match: the length with its extra bits, and the code of the distance. Only the extra bits of the distance stay outside, because they are many and no two matches share them. In JSON and text 96 of 100 matches fit in 11 bits like this, in machine code about 80.
+**Two codes in one entry.** The bits that index the table often hold more than one code, so one entry can stand for two literals, or for a whole match: the length with its extra bits, and the code of the distance. Only the extra bits of the distance stay outside, because they are many and no two matches share them. A length has one byte in the entry. 258 does not fit there and goes as 227, which as a length of its own always comes alone, like all from 227 to 257. In JSON and text 96 of 100 matches fit in 11 bits like this, in machine code about 80.
 
 Such entries take about as long to make as a kilobyte takes to decode. So it is left until the fast loop has made 128 bytes of a block, and done then only if there are input and room enough that the block may go on for a while; `$join` in the source is that second pass. What follows a code in the index is the beginning of the next one, whatever the first code was. So `$join` first writes down what can follow, once, and then adds it to the entries of each code four at a time. With at least 2 KiB of input at hand it makes the table twice as large as well, 2^12 entries. That finds more to join, but is a loss for less.
 
-**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its many variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 388 bytes of room are left. Each round loads 8 bytes twice, which makes at least 54 bits each time, and takes four entries.
+**The fast loop** is a function of its own, `$fast`, and calls nothing. That matters more than any single instruction in it: as part of `$step`, with its many variables and a call for long codes, most of what it used was in memory, not in registers. It runs while 8 bytes of input and 420 bytes of room are left. If the room ends because memory does, the step ends too, a few hundred bytes early: the next one slides first and is fast again. Each round loads 8 bytes twice, which makes at least 54 bits each time, and takes four entries.
 
 What comes next, a literal or a match, is what a processor cannot foresee, and each time it guesses wrong it could have decoded two entries instead. So the loop doesn't ask. Every entry copies 32 bytes to the output and then moves on by as many as count. For a match they come from its distance back; for literals they come from the table, whose entry has the literals in it, byte by byte. Only what does not fit this leaves the straight path: matches of more than 32 bytes, or those so close that they overlap what is copied at once, codes that need the second level, a length whose distance is not in its entry, and the end of the block.
 
 The bit buffer is kept two bits higher than it need be. An entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift, and that is on the one path that everything else waits for. The next entry is looked up before the copy of this one, for the same reason.
 
-Longer matches are copied 32 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
+Longer matches are copied 64 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
 
 **The careful path** does the same one symbol at a time, and only believes bits that are there. At the end of input the missing bits read as zero, so a lookup can find the wrong entry; it is right exactly when its length is no more than the bits at hand, because no code is a prefix of another.
 
@@ -50,7 +50,7 @@ These hold whenever a state runs. The names are those in the source.
 2. `WB <= $wp <= $stop <= $oend <= WLIMIT`. Outside the fast loop nothing is written at or above `$stop`.
 3. Bits of `$bb` at and above `$bc` are zero outside the fast loop.
 4. A match starts at `$wp - $dist >= WB`. The distance is checked against the output so far when it is decoded. A slide keeps 32 KiB, and no distance is larger.
-5. A round of the fast loop starts at least 388 bytes below `$oend` and writes at most 3 × 32 + 258 + 31 = 385: three entries of up to 32 bytes, a longer match, and the rest of the last 32 bytes copied.
+5. A round of the fast loop starts at least 420 bytes below `$oend` and writes at most 3 × 32 + 5 × 64 = 416: three entries of up to 32 bytes, and a match of 258 in pieces of 64.
 
 `$build` refuses an over-subscribed set of lengths before it writes a table, so every index it computes has at most as many bits as the table, and the second levels take up no more than the search above says. Code lengths go to `LENS` only if they stay within the 316 the header may ask for; the store that writes them may reach 15 bytes further.
 
@@ -62,7 +62,7 @@ An argument can be wrong, so there is a check as well. `tests/bounds.js` rewrite
 
 **CRC-32** without tables and without a carry-less multiplication, which WebAssembly does not have. A CRC is the remainder of a polynomial division, so the message may be changed by any multiple of the divisor. The multiple used here is x^2400 + x^1240 + x^936 + x^712 + 1. All its exponents are whole bytes: a byte is removed by adding it (xor) to the bytes 145, 183, 211 and 300 places further on. For 16 bytes at once that is five loads, four xors and a store. What is left at the end, some 300 bytes, goes through the usual tables, and so does anything shorter than 600 bytes. The idea is from [Chorba](https://arxiv.org/abs/2412.16398) by Sam Russell; the multiple was found by a search for few terms at whole bytes.
 
-**Adler-32** is a sum and a weighted sum. The weights are the same for every 32 bytes, so columns are added up first, in 16 bits, and multiplied by their weights only every 2 KiB.
+**Adler-32** is a sum and a weighted sum. The weights are the same for every 64 bytes, so columns are added up first, in 16 bits, and multiplied by their weights only every 2 KiB.
 
 ## Why a step is bounded
 

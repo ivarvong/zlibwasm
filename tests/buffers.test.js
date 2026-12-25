@@ -211,7 +211,7 @@ test('gunzipSync takes a damaged file for what it is', () => {
 test('checksums, of any length, alignment and seed', () => {
   const naive = (data) => { let a = 1, b = 0; for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const noise = r.bytes(70000);
-  for (const n of [0, 1, 7, 8, 9, 15, 16, 17, 31, 33, 5551, 5552, 5553, 5568, 11104, 65535, 65536, 65537, 69000]) {
+  for (const n of [0, 1, 7, 8, 9, 15, 16, 17, 31, 33, 63, 64, 65, 5503, 5504, 5505, 5568, 11008, 65535, 65536, 65537, 69000]) {
     const at = r(100), data = noise.subarray(at, at + n), full = Buffer.alloc(n, 255), cut = r(n + 1);
     assert.equal(crc32(data), zlib.crc32(data));
     assert.equal(crc32(data.subarray(cut), crc32(data.subarray(0, cut))), zlib.crc32(data));
