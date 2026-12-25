@@ -26,6 +26,20 @@ test('it needs no flag from November 2022 on, may not compile, and takes no requ
   }
 });
 
+test('a Worker may inflate with a stream while it starts, where nothing can wait', { skip }, async () => {
+  const main = `
+    import { inflateStream } from './lib/index.js';
+    const { readable, writable } = inflateStream('zlib'), writer = writable.getWriter();
+    let size = 0;
+    for (const done of [writer.write(Uint8Array.from([${[...deflateSync(Buffer.alloc(3e6))]}])), writer.close()]) done.catch(() => {});
+    for await (const { length } of readable) size += length;
+    export default { fetch: () => new Response(size) };`;
+  for (const date of ['2024-01-01', '2026-12-17']) {
+    const server = await serve(WORKERD, { files: { 'main.js': main }, date });
+    try { assert.equal(await (await fetch(`http://127.0.0.1:${server.port}`)).text(), '3000000'); } finally { await server.stop(); }
+  }
+});
+
 test('many requests at once in one isolate, each with its own data', { skip }, async () => {
   for (const flags of STREAMS) { const count = await campaign(WORKERD, { flags, requests: 400 }); for (const end of ['sound', 'broken', 'hung up', 'unread', 'half']) assert(count[end] > 0, end); }
 });
