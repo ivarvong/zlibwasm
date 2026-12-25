@@ -1,0 +1,104 @@
+/// Exports for JavaScript over Blood's own inflate. No decoding happens here.
+///
+/// State (decode tables and the output Vec) lives in a `std.hot` box, so it is reused from stream
+/// to stream. Finished output is shown to JavaScript in place through `zr_emit(ptr, len)`: there
+/// is no copy inside the module. The state sits in a Vec of one, as in Blood's own pkg/grammar, so
+/// opening the box moves a Vec header and not the tables.
+namespace zrace
+
+/// Spare room behind the output. Blood's widest loop wants 1,056 bytes past its cursor
+/// (std/compress/deflate/inflate/fast.blood); with less it falls back to a slower tail loop.
+priv const SLACK: u64 = 1_088
+priv const FAILED: u64 = 0xffff_ffff_ffff_ffff
+
+pub extern service Js {
+    fn emit(bytes: [u8]) = "zr_emit"
+}
+
+pub struct ZlibState { scratch: std.compress.deflate.InflateScratch, out: Vec<u8> }
+pub struct GzipState { dec: std.compress.gzip.Decoder, out: Vec<u8> }
+pub struct Zlib { one: Vec<ZlibState> }
+pub struct Gzip { one: Vec<GzipState> }
+
+priv const ZLIB: std.hot.BoxKey<Zlib> = std.hot.box_key<Zlib>()
+priv const GZIP: std.hot.BoxKey<Gzip> = std.hot.box_key<Gzip>()
+
+@export("zr_zlib_new")
+pub fn zr_zlib_new() -> u64 {
+    std.hot.box_new<Zlib>(Zlib { one: [ZlibState { scratch: std.compress.deflate.InflateScratch.new(), out: [] }] })
+}
+
+priv fn zlib_one(input: [u8], size: u64, known: bool, mut s: ZlibState) -> u64 {
+    s.out.truncate(0)
+    let options = if known {
+        std.compress.deflate.Options { max_out: size + SLACK, max_blocks: std.u64.MAX, size_hint: size + SLACK }
+    } else {
+        std.compress.deflate.Options { max_out: size, max_blocks: std.u64.MAX, size_hint: 0 }
+    }
+    let made = try {
+        std.compress.deflate.inflate_zlib_with_scratch_into(input, options, mut s.scratch, mut s.out)?
+    } catch { _ => FAILED }
+    if known && made != size { FAILED } else { made }
+}
+
+/// One zlib stream. `known`: `size` is the exact size; otherwise it is only a limit.
+@export("zr_zlib")
+pub fn zr_zlib(h: u64, input: [u8], size: u64, known: bool) -> u64 needs { Js } {
+    match std.hot.try_box_ticket<Zlib>(h, ZLIB) {
+        .Claimed(ticket) => {
+            let (lease, boxed) = std.hot.box_open<Zlib>(move ticket)
+            let made = zlib_one(input, size, known, mut boxed.one[0])
+            if made != FAILED { Js.emit(boxed.one[0].out.view_of()) }
+            std.hot.box_restore<Zlib>(move lease, move boxed)
+            made
+        },
+        .Busy | .Invalid => FAILED,
+    }
+}
+
+/// A whole .gz file. Its one-shot function takes no size and no tables from outside: it reads the
+/// size in the trailer by itself.
+@export("zr_gzip")
+pub fn zr_gzip(h: u64, input: [u8], max_out: u64) -> u64 needs { Js } {
+    match std.hot.try_box_ticket<Zlib>(h, ZLIB) {
+        .Claimed(ticket) => {
+            let (lease, boxed) = std.hot.box_open<Zlib>(move ticket)
+            boxed.one[0].out.truncate(0)
+            let made = try { std.compress.gzip.decompress_into(input, max_out, mut boxed.one[0].out)? } catch { _ => FAILED }
+            if made != FAILED { Js.emit(boxed.one[0].out.view_of()) }
+            std.hot.box_restore<Zlib>(move lease, move boxed)
+            made
+        },
+        .Busy | .Invalid => FAILED,
+    }
+}
+
+// ---- gzip in steps ----
+
+@export("zr_gzip_new")
+pub fn zr_gzip_new() -> u64 {
+    std.hot.box_new<Gzip>(Gzip { one: [GzipState { dec: std.compress.gzip.Decoder.with_options(.{ max_out: std.u64.MAX }), out: [] }] })
+}
+
+@export("zr_gzip_free")
+pub fn zr_gzip_free(h: u64) -> bool { std.hot.try_box_drop<Gzip>(h) }
+
+/// One step: takes all of `chunk`, makes at most `most` bytes. With an empty chunk it goes on with
+/// what it has; `last` says that no input follows.
+@export("zr_gzip_step")
+pub fn zr_gzip_step(h: u64, chunk: [u8], most: u64, last: bool) -> u64 needs { Js } {
+    match std.hot.try_box_ticket<Gzip>(h, GZIP) {
+        .Claimed(ticket) => {
+            let (lease, boxed) = std.hot.box_open<Gzip>(move ticket)
+            boxed.one[0].out.truncate(0)
+            let made = try {
+                if last { boxed.one[0].dec.finish_bounded(most, mut boxed.one[0].out)? }
+                else { let (_, n) = boxed.one[0].dec.push_bounded(chunk, most, mut boxed.one[0].out)?; n }
+            } catch { _ => FAILED }
+            if made != FAILED && made > 0 { Js.emit(boxed.one[0].out.view_of()) }
+            std.hot.box_restore<Gzip>(move lease, move boxed)
+            made
+        },
+        .Busy | .Invalid => FAILED,
+    }
+}

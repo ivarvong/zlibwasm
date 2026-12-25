@@ -1,7 +1,7 @@
 {
   "name": "zlibwasm",
-  "version": "0.1.0",
-  "description": "Streaming inflate for zlib, gzip and raw deflate in hand-written WebAssembly: exact end of stream, bounded steps, fixed memory, no dependencies.",
+  "version": "0.2.0",
+  "description": "Decompresses zlib, gzip and raw deflate in WebAssembly: exact end of stream, output limits, fixed memory, streams, no dependencies.",
   "license": "MIT",
   "author": "Ivar Vong",
   "repository": {

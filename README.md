@@ -1,27 +1,31 @@
 # zlibwasm
 
-zlibwasm decompresses zlib, gzip and raw deflate data in JavaScript, including when it sits inside something else, like a git pack, a PDF or your own log format. It tells you exactly where each compressed stream ends and hands back the bytes after it. The built-in `DecompressionStream` never gives you those bytes: it reports an error or drops them.
+zlibwasm is 9 KB of WebAssembly that decompresses zlib [faster than the C zlib inside Node](#speed). It does gzip and raw deflate too, runs in Node, browsers and Cloudflare Workers, and has no dependencies.
 
-It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.8 to 2.5 times as fast](#speed) as Node's own zlib, in 9,075 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
+It tells you exactly where a compressed stream ends and hands back the bytes after it, which `DecompressionStream` can't do. Each stream uses a fixed 192 KiB of WebAssembly memory. Output past the limit you set is an error, and streams yield to the event loop as they go.
 
-In detail:
+- **The exact end of a stream.** In a git pack or your own file format, one compressed stream follows another and nothing says how long each is. You get the stream's compressed length and the bytes after it, however the input was chunked.
+- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 64 KiB. That takes about 0.1 ms, and [0.4 ms](#speed) for the slowest streams in the benchmark. Between steps your code has control.
+- **Output limits.** `maxOutput` caps the output, so a decompression bomb fails early. `expectedSize` rejects a stream that isn't exactly the size you expected.
 
-- **The exact end of a stream.** A zlib stream does not say how long it is, and in a git pack, a PDF or your own log format something else follows it. You get the number of bytes it took up, and the rest back untouched, however the input was cut.
-- **Work in bounded steps.** One step reads at most 64 KiB and makes at most 56 KiB. That takes about 0.1 ms, and up to [0.5 ms](#speed) for the worst streams we could build. In between, the event loop is yours.
-- **Fixed memory.** 192 KiB per inflater, whatever the stream. The memory cannot grow, and the streams make output only when somebody reads it.
-- **Limits that hold.** `maxOutput` stops a decompression bomb before the first byte too many; `expectedSize` holds a stream to the size its header claims.
+**Use something else** if
 
-It only decompresses.
+- you are on Node with whole buffers, and `node:zlib` is fast enough: it is built in and has decades of use behind it. For zlib and raw deflate it can tell you where a stream ends, too: `zlib.inflateSync(data, { info: true }).engine.bytesWritten`;
+- a server inflates many large bodies at once: `zlib.createGunzip` uses other threads, and this uses yours;
+- you need to compress, or preset dictionaries: neither is here;
+- every kilobyte of a web page counts: minified and gzipped, `inflateSync` alone is 9.7 KB here and 2 KB in [fflate](https://github.com/101arrowz/fflate).
+
+It is new: the first version is from December 2026.
 
 ## Use
 
-It is not on npm. Depend on this repository:
+It is not on npm. Depend on a tag of this repository:
 
 ```json
-"dependencies": { "zlibwasm": "github:ivarvong/zlibwasm" }
+"dependencies": { "zlibwasm": "github:ivarvong/zlibwasm#v0.2.0" }
 ```
 
-Or copy `lib/` and import `./lib/index.js`, in a Cloudflare Worker `./lib/workerd.js`. There is no build step: `lib/` is plain JavaScript with type declarations (for TypeScript 5.7 or later).
+Or copy `lib/` and `LICENSE`, and import `./lib/index.js`, in a Cloudflare Worker `./lib/workerd.js`. There is no build step: `lib/` is plain JavaScript (ES modules, which `require` also loads from Node 22.12 on) with type declarations for TypeScript 5.7 or later. Until 1.0 a new minor version may change the API.
 
 ```js
 import { inflateSync, gunzipSync } from 'zlibwasm';
@@ -38,7 +42,7 @@ const file = Buffer.concat([gzipSync('one '), gzipSync('two')]);
 console.log(new TextDecoder().decode(gunzipSync(file, { maxOutput: 1e6 }))); // one two
 ```
 
-Formats are `'zlib'` (which HTTP and `DecompressionStream` call "deflate"), `'gzip'` and `'raw'`. Everything is described in [`lib/index.d.ts`](lib/index.d.ts).
+Formats are `'zlib'` (which HTTP and `DecompressionStream` call "deflate"), `'gzip'` and `'raw'` (as in a zip file). `inflateSync` and `gunzipSync` stop at 32 MiB unless you set `maxOutput`, also when you give an `expectedSize`. Everything is described in [`lib/index.d.ts`](lib/index.d.ts).
 
 ### Streams
 
@@ -59,9 +63,9 @@ console.log(size, (await inflate.result).consumed < 2000); // 1000000 true
 console.log(Buffer.concat(rest).toString());               // the next record
 ```
 
-Read and write at the same time, as here: output is made only when it is read, so a write waits for a reader. If nothing follows the stream, `body.pipeThrough(inflateStream('zlib'))` is all you need.
+Read and write at the same time, as here: output is made only when it is read, so a write waits for a reader. If nothing follows the stream, `body.pipeThrough(inflateStream('zlib', { maxOutput: 1e7 }))` is all you need. Streams have no limit of their own: without `maxOutput` a megabyte can become a gigabyte.
 
-However much a chunk expands to, timers go on firing, so a time limit can stop a stream. Give it up by its readable side (`reader.cancel()`) or with `writer.abort()`. The `signal` of `pipeTo` waits for the write in progress first, and that waits for a reader; the platform's own streams do the same.
+The work is done on your thread. All open streams together hold the event loop for up to some 4 ms at a time and then let it have its turn, so timers keep firing, however large the output and however many streams are open, and a time limit can stop a stream. In a Worker, where the clock stands still, the limit is some 2 MiB of work. If your own code keeps the event loop busy, that makes streams slower. To stop early, call `reader.cancel()` or `writer.abort()`. The `signal` of `pipeTo` first waits for the write in progress, and that waits for a reader; the platform's own streams do the same.
 
 Without `onTrailing`, input after the end is an error. With it, the stream is over by the first call, so an error in `onTrailing` goes to the writer alone: use `pipeTo` as above, because `pipeThrough` drops it.
 
@@ -95,7 +99,30 @@ while (chunks.length || inflater.unread.length) {
 }
 ```
 
-(`push` copies up to 64 KiB of unread input and says how much it took. The chunks here are so small that it always takes all of them.)
+(`push` copies up to 64 KiB of unread input and says how much it took. The chunks here are so small that it always takes all of them.) `output` is the decoder's own memory, and later matches copy from it: read it, don't change it.
+
+The same loop recovers the good part of a damaged stream, which PDF readers need. Take `output` after each step, also after one that throws:
+
+```js
+import { Inflater } from 'zlibwasm';
+import { deflateSync } from 'node:zlib';
+
+function salvage(data, format, maxOutput) {
+  const inflater = new Inflater(), parts = [];
+  inflater.start(format, { maxOutput });
+  for (let at = 0, state, error; ;) {
+    try { state = inflater.step(); } catch (e) { error = e; }
+    parts.push(Buffer.from(inflater.output));
+    if (error || state === 'done' || (state === 'input' && at === data.length)) return { output: Buffer.concat(parts), complete: state === 'done' && !error };
+    if (state === 'input') at += inflater.push(data.subarray(at));
+  }
+}
+const whole = deflateSync('to be continued '.repeat(1000));
+const { output, complete } = salvage(whole.subarray(0, whole.length - 20), 'zlib', 1e6);
+console.log(complete, output.length > 1000, output.toString('latin1', 0, 15)); // false true to be continued
+```
+
+The checksum comes last, so streams and steps give you unverified output. `inflateSync` and `gunzipSync` verify first.
 
 ### Errors
 
@@ -110,9 +137,9 @@ A bad stream throws an `InflateError`, and its `code` says what you can do about
 | `SIZE_MISMATCH` | Not the output size you expected. |
 | `TRAILING_DATA` | Input after the end, where none belongs. |
 
-`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, so they stop at 32 MiB unless you set `maxOutput`. The memory for the first of the two copies, up to 32 MiB of it, is kept for the next call. The garbage collector may take it, but a process that is idle can hold it for as long as it is. With `expectedSize` there is only one copy, and with `gunzipSync` as well if the file has only one member.
+`inflateSync` and `gunzipSync` hold all output in memory, for a moment twice, unless `expectedSize` or a .gz file with one member gives the size.
 
-A wrong argument, an unknown option included, is a `TypeError` or a `RangeError`, never a guess.
+A wrong argument, an unknown option included, is a `TypeError` or a `RangeError`. An `expectedSize` above `maxOutput` is an `OUTPUT_LIMIT`.
 
 ### Checksums
 
@@ -126,80 +153,81 @@ console.log(crc32(Buffer.concat([a, b])).toString(16));                 // cbf43
 console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43926
 ```
 
-## Where it runs
-
-Anywhere with WebAssembly SIMD, on little-endian machines, which is nearly all of them (not IBM Z). The package has two entries, and bundlers pick the right one by themselves:
-
-- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. A page with a Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and a worker in that of its own script's response. The module is compiled synchronously; Chromium before mid-2023 allows that for more than 4 KB only in a worker.
-- **Cloudflare Workers** (the `workerd` condition): the `.wasm` file is imported, because a Worker may not compile one while it handles a request. It needs no `nodejs_compat`. The streams need compatibility date 2022-11-30 or later, or the flag `streams_enable_constructors`.
-
-What has been tested: Node 22 and 24, with the full suite and the fuzzers, on x64 and on an emulated ARM64; Bun 1.4 with the suite; workerd of December 2026, the open-source engine of Workers, with compatibility dates from 2022 to 2026: the suite but for what needs more of Node than that date has, the fuzzers, and thousands of requests at once; and WebKit, the engine of Safari, as WebKitGTK 2.52 on Linux, in pages and in workers, with [the page below](#how-it-is-made). What has not: Chrome, Firefox, Deno, and Cloudflare's network itself.
-
-Three things to know in a Worker:
-
-- **Memory.** An isolate has 128 MiB, and each inflater counts for its 192 KiB from the start. With some 650 streams open at once that is used up, and the runtime then ends every request in the isolate. A client that sends the start of a stream and falls silent keeps one open.
-- **Time limits.** While the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set. `reader.cancel()` and `writer.abort()` always work.
-- **A stream belongs to the request that made it**, as promises do there. Don't keep one for the next request. An `Inflater` belongs to nobody, and in a Durable Object both can be kept.
-
-In a browser the streams belong into a worker if there is much to do: on a page a turn of up to some milliseconds comes between frames. WebKit cannot transfer streams to a worker, so make them there.
-
-Instances reserve address space, as all WebAssembly memories do. Node gave out between 12,000 and 16,000 of them per process here, so don't keep one open per idle connection.
-
 ## Speed
 
-Node 24.24.0, 2.3 GHz Xeon, MiB of output per second, zlib level 6:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="bench/race/results/speed-dark.svg">
+  <img alt="Decompression speed in MiB of output per second on the Silesia corpus, zlib and gzip: zlibwasm 672 and 757, Node's zlib 360 and 334, Blood in WebAssembly 571 and 480" src="bench/race/results/speed-light.svg" width="600">
+</picture>
 
-| | `inflateSync` | size given | `Inflater` | Node | Node, size given |
-|---|--:|--:|--:|--:|--:|
-| machine code | 677 | 772 | 852 | 363 | 437 |
-| machine code, gzip | 662 | 705 | 850 | 341 | 387 |
-| JSON lines | 1,423 | 1,789 | 2,367 | 621 | 872 |
-| text | 1,323 | 1,669 | 2,075 | 527 | 751 |
-| text, Huffman codes only | 483 | 553 | 589 | 259 | 274 |
-| noise | 2,602 | 3,875 | 7,472 | 2,705 | 4,338 |
-| zeros | 1,882 | 2,879 | 8,063 | 1,704 | 2,492 |
-| *streams of 40 to 1,040 bytes, thousands per second* | 277 | 292 | 331 | 102 | 185 |
+How many times as fast zlibwasm is, on the 12 files of the Silesia corpus and three JSON files: the geometric mean, and the worst and the best file. Node 24, one x86 machine.
 
-*Size given* means `expectedSize`, which saves a copy; for Node it means one output buffer of the right size, through `chunkSize`. *`Inflater`* looks at the output and copies nothing.
+| | mean | worst | best |
+|---|--:|--:|--:|
+| **a zlib stream, size not known** (`inflateSync`) | | | |
+| Node's zlib | 1.9 | 1.4 | 3.0 |
+| Node's zlib, `chunkSize` of 1 MiB | 1.6 | 1.2 | 2.5 |
+| Blood's inflate, in WebAssembly | 1.1 | 1.0 | 1.4 |
+| pako | 6.2 | 4.1 | 9.9 |
+| fflate, which verifies no checksum | 6.0 | 4.0 | 9.7 |
+| **a zlib stream, size known** (`expectedSize`) | | | |
+| Node's zlib, one buffer of that size | 1.7 | 1.1 | 2.6 |
+| Blood's inflate, in WebAssembly | 1.3 | 1.2 | 1.5 |
+| libdeflate, compiled to WebAssembly with 64-bit reads | 1.9 | 1.6 | 2.3 |
+| **a whole .gz file** (`gunzipSync`) | | | |
+| Node's zlib | 2.3 | 1.6 | 3.5 |
+| Node's zlib, size given | 2.0 | 1.5 | 2.8 |
+| Blood's inflate, in WebAssembly | 1.6 | 1.5 | 2.0 |
+| **one web stream** (`inflateStream`) | | | |
+| `DecompressionStream` | 3.8 | 2.5 | 5.1 |
+| `zlib.createInflate` | 3.2 | 2.2 | 4.3 |
+| `zlib.createInflate`, `chunkSize` of 1 MiB | 1.8 | 0.9 | 2.5 |
 
-On code, JSON and text this library is 1.8 to 2.5 times as fast as Node's native zlib, and on small streams 1.5 times or more. Node is ahead on noise, which deflate only stores: that is all copying, and here the data goes through WebAssembly's memory on its way. On zeros the two are close when the size is not known. For output this large much of the time goes to memory that is touched for the first time, so noise and zeros vary by a third and more from run to run. All of this is from one x86 machine; measure on yours.
+Where it isn't ahead:
 
-The longest single step was about 0.1 ms or less for text and machine code. For streams made to be slow it was up to 0.5 ms.
+- **Many large streams at once**: Node's streams use several threads. With eight at once on 4 cores they are about level by default, and on average nearly twice as fast with a `chunkSize` of 1 MiB.
+- **Very compressible data**, such as `citm_catalog.json`: Node's zlib is about as fast if you give it one buffer of the right size, or a stream with a `chunkSize` of 1 MiB.
+- **Blood on some zlib streams**: with the size not known the two are level, within a tenth, on 5 of the 15 files, and on Node 22 on 12.
+- **Stored data**, such as pictures in a .gz file: that is only copying, so there is little to gain.
+- **Native libdeflate**: [libdeflate](https://github.com/ebiggers/libdeflate) called from C, writing into a buffer that is there already, is about level with `Inflater` on most of these files, and up to 2.2 times as fast on the most compressible ones.
+- **ARM**: not measured yet.
 
-All of it comes from `node bench/bench.js`; the output for both versions of Node is in [bench/results.txt](bench/results.txt). `node bench/compare.js ../other-checkout` tells whether a change made it faster, and `node bench/profile.js` writes CPU and heap profiles and a trace of every step.
+The biggest speedup here, looking up a match's length and distance together, comes from [Blood](https://github.com/anomalyco/blood)'s inflate.
 
-## How it is made
+On 15 other files, set aside before the last round of tuning and raced after it, the averages are 2.2 against Node's zlib on zlib streams and 2.5 on .gz files. [bench/race](bench/race/README.md) has every file, the versions, the method, and how to repeat it. `node bench/bench.js` is a quick look that needs nothing but Node. It also prints the longest single step: about 0.1 ms for text and machine code, and up to 0.4 ms for streams made to be slow, once the code is warm. The first steps of a process take several times as long.
 
-`src/inflate.wat` is the whole decoder, and worth reading if you like this sort of thing. `tools/wat.js` is a WebAssembly text assembler in 390 lines, which turns each instruction of the source into one of the binary. There is no compiler and no optimiser, so what you review is what runs. [docs/DESIGN.md](docs/DESIGN.md) explains the layout, the invariants, and why it is built this way.
+## Where it runs
+
+Tested on Node 22 and 24, Bun 1.4, workerd (the open-source engine of Cloudflare Workers, as of December 2026) and WebKitGTK 2.52 (Safari's engine). ARM64 was tested only in an emulator. Not yet tested: Chrome, Firefox, Deno, and Cloudflare's own network.
+
+It needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4 or later) and a little-endian machine, which nearly all are (not IBM Z).
+
+- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. Minified, all of it is 24 KB, or 11.5 KB gzipped. A Content-Security-Policy that restricts scripts needs `'wasm-unsafe-eval'` in its `script-src`; for a worker, that is the policy its own script came with. The module is compiled synchronously; Chrome before 115 (July 2023) allows that for more than 4 KB only in a worker. If there is much to do, use the streams in a worker: on a page, each turn can block for a few milliseconds.
+- **Cloudflare Workers**: a Worker may not compile WebAssembly while it handles a request, so the package has a second entry that imports the `.wasm` file. Wrangler picks it by itself. Other bundlers need the `workerd` condition and a rule for `.wasm`, in esbuild `--conditions=workerd --loader:.wasm=copy`. It needs no `nodejs_compat`, and for the streams a compatibility date of 2022-11-30 or later.
+
+A stream takes its 192 KiB with its first input and gives them back at its end. Its JavaScript objects are some 15 KB more. So limit how many streams strangers can keep open:
+
+- In a Worker an isolate has 128 MiB. Some 600 open streams use that up, and then requests can fail.
+- In Node, memories reserve address space: Node 22 gave out about 13,000 of them per process here, and Node 24 about 16,000.
+
+Two more things to know in a Worker: a stream belongs to the request that made it, so don't use it in another; an `Inflater` can be reused. And while the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set; `reader.cancel()` and `writer.abort()` always work.
+
+## Check it
+
+`src/inflate.wat` is the whole decoder, 1,600 lines of commented WebAssembly text. `tools/wat.js`, an assembler in 391 lines, turns it into `lib/inflate.wasm` instruction for instruction, and [WABT](https://github.com/WebAssembly/wabt) makes the same bytes. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, why no access leaves its region, where it differs from zlib on purpose, and what the tests do. The main ones:
 
 ```sh
-node build.js            # src/inflate.wat -> lib/
-node build.js --check    # is lib/ what the source says?
+node build.js --check                                # is lib/ what the source says?
 node --test
-```
-
-The commands below try to break it, for as long as you like; what each does is in [docs/DESIGN.md](docs/DESIGN.md#how-it-is-tested).
-
-```sh
-node tests/fuzz.js --seconds=60 --seed=1             # against Node's zlib
-node tests/fuzz.js --seconds=60 --seed=1 --python    # and Python's
+node tests/fuzz.js --seconds=60 --seed=1 --python    # against Node's zlib and Python's
 node tests/fuzz.js --seconds=60 --seed=1 --bounds    # with every memory access checked
-node tests/evolve.js --seconds=60 --seed=1           # led by coverage, and with a limit on the work per step
-node tests/states.js --seconds=60 --seed=1           # random calls, on an inflater with a past and a new one
 node tests/fuzz-streams.js --seconds=60 --seed=1     # random readers and writers of the web streams
-node tests/orders.js                                 # every order of reads, writes, aborts and cancels, up to a bound
-node tests/engines.js --seconds=60 --seed=1          # every compiler tier of V8; with --also=bun, of JavaScriptCore too
-node tests/exhaustive.js                             # every stream of whole small worlds, against a decoder written from the RFCs
-node tests/big.js                                    # streams of 9 GiB
-node tests/workerd.js --workerd=path                 # the suite, or one of the fuzzers, inside a workerd that you have
-node tests/workerd-requests.js --workerd=path        # a Worker under many random requests at once
-node tests/branches.js --md=branches.md              # every decision, each way: which test takes it, and how often
-node tests/mutate.js --sample=200 --seed=1           # tests the tests: plants bugs, one at a time
+node tests/exhaustive.js                             # every stream of whole small worlds, against a second decoder
+node tests/workerd.js --workerd=path                 # the suite inside a workerd that you have
+node tests/mutate.js --sample=200 --seed=1           # plants bugs, and sees whether the tests notice
 ```
 
-For a browser, serve the repository (`python3 -m http.server` will do) and open `/tests/browser.html`. It tries some 350,000 streams against the second decoder, in a worker and in part on the page itself, and takes half a minute. `xvfb-run node tests/webkit.js` does it in WebKitGTK, where that is installed.
-
-The fuzzer writes streams bit by bit, sound and broken, and damages real ones. Each is inflated whole, in random pieces and byte by byte, and must fare as zlib says: same output, same end, and the same verdict of sound, truncated or corrupt. The two exceptions, preset dictionaries and headers that name too small a window, are [explained in the design notes](docs/DESIGN.md#agreement-with-zlib).
+For a browser, serve the repository (`python3 -m http.server` will do) and open `/tests/browser.html`.
 
 ## License
 

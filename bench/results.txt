@@ -1,55 +1,55 @@
-Node v22.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.30GHz, best of 7
+Node v22.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.10GHz, best of 7
 
 MiB of output per second, level 6, zlib format unless noted
                               inflateSync   size given     Inflater         Node  Node, tuned
-machine code                          507          519          847          334          428
-machine code, gzip                    602          693          895          331          371
-JSON lines                           1332         1601         2266          596          839
-text                                 1018         1351         2009          496          700
-text, Huffman codes only              474          534          571          276          290
-noise                                2560         3882         7850         2639         3823
-zeros                                1530         2728         8721         1823         2308
+machine code                          571          646          726          294          348
+machine code, gzip                    568          620          711          275          320
+JSON lines                           1212         1509         2058          505          715
+text                                 1109         1417         1821          429          590
+text, Huffman codes only              426          463          502          237          245
+noise                                2022         3167         6128         2055         3171
+zeros                                1681         2495         8855         1494         1708
 
-Thousands of streams per second, 40 to 1,040 bytes of output each
-small streams                         281          272          321          107          171
+Thousands of streams per second, 40 to 1,039 bytes of output each
+small streams                         233          236          267           75          152
 
-The longest single step with the default budget, in microseconds
-text                                   28
-machine code                           40
-empty blocks, fixed code               15
-empty blocks, full tables             285
-blocks that just pay for $join          135
-codes of 5 and 12 bits                382
-full tables, then such codes          313
-literals of 15 bits                   257
-matches of 15 + 15 bits               212
+The longest single step with the default budget, in microseconds: the least of 30 passes, so once warm
+text                                   32
+machine code                           91
+empty blocks, fixed code               13
+empty blocks, full tables             325
+blocks that just pay for $join          155
+codes of 5 and 12 bits                449
+full tables, then such codes          372
+literals of 15 bits                   302
+matches of 15 + 15 bits               238
 
-new Inflater(): 75 microseconds, 192 KiB
+new Inflater(): 87 microseconds, 192 KiB
 
-Node v24.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.30GHz, best of 7
+Node v24.24.0, zlib 1.4-02826db, Intel(R) Xeon(R) Processor @ 2.10GHz, best of 7
 
 MiB of output per second, level 6, zlib format unless noted
                               inflateSync   size given     Inflater         Node  Node, tuned
-machine code                          677          772          852          363          437
-machine code, gzip                    662          705          850          341          387
-JSON lines                           1423         1789         2367          621          872
-text                                 1323         1669         2075          527          751
-text, Huffman codes only              483          553          589          259          274
-noise                                2602         3875         7472         2705         4338
-zeros                                1882         2879         8063         1704         2492
+machine code                          586          656          755          302          358
+machine code, gzip                    572          616          736          284          326
+JSON lines                           1240         1615         2137          514          714
+text                                 1171         1489         1909          445          630
+text, Huffman codes only              441          478          516          236          246
+noise                                2104         3318         6446         2202         3497
+zeros                                1666         2634         9392         1380         2071
 
-Thousands of streams per second, 40 to 1,040 bytes of output each
-small streams                         277          292          331          102          185
+Thousands of streams per second, 40 to 1,039 bytes of output each
+small streams                         231          241          274           79          154
 
-The longest single step with the default budget, in microseconds
-text                                   25
-machine code                           73
-empty blocks, fixed code               15
-empty blocks, full tables             237
-blocks that just pay for $join          145
-codes of 5 and 12 bits                372
-full tables, then such codes          268
-literals of 15 bits                   251
-matches of 15 + 15 bits               200
+The longest single step with the default budget, in microseconds: the least of 30 passes, so once warm
+text                                   30
+machine code                           71
+empty blocks, fixed code               14
+empty blocks, full tables             284
+blocks that just pay for $join          170
+codes of 5 and 12 bits                439
+full tables, then such codes          325
+literals of 15 bits                   291
+matches of 15 + 15 bits               236
 
-new Inflater(): 36 microseconds, 192 KiB
+new Inflater(): 42 microseconds, 192 KiB

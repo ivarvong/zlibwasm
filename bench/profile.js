@@ -18,7 +18,7 @@ const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 fs.mkdirSync(out, { recursive: true });
 
 // The shipped module has no names in it. This one is the same code with them,
-// so that a profile says $build and not wasm-function[10].
+// so that a profile says build and not wasm-function[11].
 const { provide, inflateSync, Inflater } = await load('lib/zlibwasm.js');
 const { parse, assemble, expand } = await load('tools/wat.js');
 const named = new WebAssembly.Module(assemble(parse(expand(fs.readFileSync(path.join(root, 'src/inflate.wat'), 'utf8'))), { names: true }));

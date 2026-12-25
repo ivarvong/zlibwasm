@@ -1,0 +1,26 @@
+# Tests and benchmarks on other machines. Runs only when somebody starts it:
+# Actions, machines, Run workflow.
+name: machines
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node build.js --check
+      - run: node --test --test-timeout=120000
+      - run: node tests/fuzz.js --seconds=60 --seed=${{ github.run_number }}
+      - run: node bench/race/corpus.js corpus
+      - run: node bench/race/race.js --corpus=corpus
+      - run: node bench/race/race.js --corpus=corpus --streams
+      - run: node bench/bench.js

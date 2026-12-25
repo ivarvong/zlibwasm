@@ -1,6 +1,8 @@
 // node bench/bench.js [--rounds=7]
-// Every number in the README's performance section comes from here. The data is
-// part of the Node binary itself, or generated, so there is nothing to fetch.
+// A quick look at the speed, and at the longest step, that needs nothing but this
+// repository. The data is part of the Node binary itself, or generated: text and
+// JSON are random words from a short list. For real files and other libraries see
+// race/README.md; the README's comparisons come from there.
 // Each figure is the best of several rounds, and the rounds alternate between
 // the contenders, so that a slow spell of the machine hits all of them.
 import os from 'node:os';
@@ -23,7 +25,7 @@ function best(contenders) {
 }
 const row = (cells, widths = [28, 13, 13, 13, 13, 13]) => console.log(cells.map((c, i) => (i ? String(c).padStart(widths[i]) : String(c).padEnd(widths[i]))).join(''));
 const steps = new Inflater();
-/** Inflate and check, and look at the output without keeping it. */
+/** Inflate and verify the checksum, and drop the output. */
 function inflateOnly(data, format) {
   steps.reset();
   steps.start(format);
@@ -49,7 +51,7 @@ for (const { name, streams } of workloads()) {
     node: all((data, size, format) => node(format)(data)),
     tuned: all((data, size, format) => node(format)(data, { chunkSize: small ? 1041 : size + 1 })), // one buffer that is large enough
   });
-  if (small) console.log('\nThousands of streams per second, 40 to 1,040 bytes of output each');
+  if (small) console.log('\nThousands of streams per second, 40 to 1,039 bytes of output each');
   row([name, ...Object.values(times).map((ms) => (small ? streams.length / ms : bytes / MiB / ms * 1000).toFixed(0))]);
 }
 
@@ -85,7 +87,7 @@ const hostile = {
     return fill(bits, () => bits.code(literal[257]).code(distance[13]).put(r(32), 5));
   })(),
 };
-console.log('\nThe longest single step with the default budget, in microseconds');
+console.log('\nThe longest single step with the default budget, in microseconds: the least of 30 passes, so once warm');
 for (const [name, data] of Object.entries(hostile)) {
   let slowest = Infinity;
   for (let round = 0; round < 30; round++) {

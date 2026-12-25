@@ -1,0 +1,4 @@
+MiB of output per second, the best of five processes
+                                dickens  mozilla       mr      nci  ooffice     osdb  reymont    samba      sao  webster    x-ray      xml canada.j citm_cat twitter.
+libdeflate 1.27, native             767      651      812     2089      476      878     1063     1033      428      889      388     2010     1347    10579     3217
+zlib-ng 2.4.0, native               539      558      600     1655      400      765      746      829      385      637      339     1525      848     9325     2741

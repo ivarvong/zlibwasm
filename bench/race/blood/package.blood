@@ -1,0 +1,7 @@
+/// The Blood side of the race against zlibwasm: thin exports over std.compress, nothing else.
+Package {
+    name: "zrace"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["zr_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

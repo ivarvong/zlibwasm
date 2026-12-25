@@ -49,7 +49,7 @@ test('the module imports nothing and has 192 KiB of memory for good', () => {
 test('there are no dependencies', () => {
   const manifest = JSON.parse(read('package.json'));
   for (const kind of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) assert.equal(manifest[kind], undefined);
-  for (const dir of ['lib', 'tools', 'tests', 'bench']) for (const file of fs.readdirSync(new URL(dir, root))) {
+  for (const dir of ['lib', 'tools', 'tests', 'bench', 'bench/race']) for (const file of fs.readdirSync(new URL(dir, root))) {
     if (!file.endsWith('.js')) continue;
     for (const [, from] of read(`${dir}/${file}`).matchAll(/^(?:import|export)\b[^;]*?from '([^']+)';$/gm)) assert.match(from, /^(node:|\.|zlibwasm$)/, `${dir}/${file}`);
   }
@@ -176,24 +176,44 @@ test('DecompressionStream never gives you what follows a stream, as the README s
   }
 });
 
-test('the numbers in the README are those of this build', () => {
+test('the sizes in the README are those of this build', () => {
   const readme = read('README.md'), number = (pattern) => Number(pattern.exec(readme)[1].replaceAll(',', ''));
-  assert.equal(number(/ in ([\d,]+) bytes of hand-written WebAssembly/), wasm.length);
+  assert.equal(number(/ is ([\d.]+) KB of WebAssembly/), Math.round(wasm.length / 1000));
   assert.equal(number(/ a fixed (\d+) KiB/) * 1024, new zlibwasm.Inflater().memory.length);
+  assert(Math.abs(read('src/inflate.wat').split('\n').length - number(/the whole decoder, ([\d,]+) lines/)) < 5);
   assert(Math.abs(read('tools/wat.js').split('\n').length - number(/assembler in (\d+) lines/)) < 5);
 });
 
-test('the speeds in the README are those in bench/results.txt, and so is what it concludes from them', () => {
-  const readme = read('README.md'), results = read('bench/results.txt'), version = /^Node (\d+\.\d+\.\d+)/m.exec(readme)[1];
-  const measured = results.split(/^(?=Node v)/m).find((run) => run.startsWith(`Node v${version}`)), numbers = (line) => line.match(/[\d,]+(?= *(?:\||$|\s))/g).slice(-5).map((n) => Number(n.replaceAll(',', '')));
-  const rows = [...readme.matchAll(/^\| \*?([a-zA-Z ,]+?)(?: of 40 to[^|]*)? (\|[ \d,|]+)\|$/gm)].map(([, name, cells]) => [name, numbers(cells)]);
-  assert.equal(rows.length, 8);
-  for (const [name, speeds] of rows) assert.deepEqual(speeds, numbers(measured.split('\n').find((line) => line.startsWith(name === 'streams' ? 'small streams' : `${name}  `))), name);
-  const table = new Map(rows), times = (name) => { const [ours, ourSized, , node, nodeSized] = table.get(name); return [ours / node, ourSized / nodeSized]; };
-  const claims = [...readme.matchAll(/([\d.]+) to ([\d.]+) times as fast/g)].map(([, least, most]) => [least, most]), ratios = ['machine code', 'machine code, gzip', 'JSON lines', 'text'].flatMap(times);
-  const range = [Math.min(...ratios).toFixed(1), Math.max(...ratios).toFixed(1)];
-  assert.deepEqual(claims, [range, range]); // at the top and under Speed
-  assert(Math.min(...times('streams')) >= Number(/small streams ([\d.]+) times or more/.exec(readme)[1]));
+test('the speeds in the README are those in bench/race/results', () => {
+  const readme = read('README.md'), table = readme.slice(readme.indexOf('| | mean | worst | best |')).split('\n\n')[0].split('\n').slice(2);
+  /** what race.js printed: group, contender, column @param {string} file @returns {Record<string, Record<string, Record<string, string>>>} */
+  const results = (file) => Object.fromEntries(read(`bench/race/results/${file}`).trim().split('\n\n').slice(1).map((section) => {
+    const [title, head, ...rows] = section.split('\n'), cells = (line) => line.slice(26).trim().split(/\s+/), columns = cells(head), of = {};
+    let who = '';
+    for (const line of rows) { // speeds of one contender, and in the next line how much faster zlibwasm is
+      const name = line.slice(0, 26).trim(), values = Object.fromEntries(cells(line).map((v, i) => [columns[i], v]));
+      if (name) of[who = name] = { speed: values.Silesia }; else Object.assign(of[who], values);
+    }
+    return [title.split(':')[0], of];
+  }));
+  const whole = results('whole-node24.txt'), streams = results('streams-node24.txt');
+  const groups = { 'a whole .gz file': whole['gzip, whole file'], 'size not known': whole['size not known'], 'size known': whole['size known'], 'one web stream': streams['one stream, input in chunks of 64 KiB'] };
+  const names = [["Node's zlib, `chunkSize`", 'node:zlib, 1 MiB chunks'], ['size given', 'node:zlib, size given'], ["Node's zlib", 'node:zlib'], ['Blood', 'blood 0.0.22, in Wasm'], ['pako', 'pako'], ['fflate', 'fflate'], ['libdeflate', 'libdeflate 64-bit, in Wasm'], ['DecompressionStream', 'DecompressionStream'], ['createInflate`, `chunkSize`', 'createInflate, 1 MiB'], ['createInflate', 'createInflate']];
+  let group, rows = 0;
+  for (const line of table) {
+    const [, first, ...cells] = line.split('|').map((cell) => cell.trim());
+    if (first.startsWith('**')) { group = Object.entries(groups).find(([title]) => first.includes(title))?.[1]; assert(group, first); continue; }
+    const row = group[names.find(([words]) => first.includes(words))[1]];
+    assert.deepEqual(cells.slice(0, 3), ['mean', 'worst', 'best'].map((column) => Number(row[column]).toFixed(1)), first);
+    rows++;
+  }
+  assert(rows >= 12);
+  // the picture
+  const zlibFirst = [whole['size not known'], whole['gzip, whole file']], speeds = ['zlibwasm', 'node:zlib', 'blood 0.0.22, in Wasm'].map((who) => zlibFirst.map((of) => of[who].speed));
+  assert.deepEqual(/zlibwasm (\d+) and (\d+), Node's zlib (\d+) and (\d+), Blood in WebAssembly (\d+) and (\d+)"/.exec(readme).slice(1), speeds.flat());
+  for (const mode of ['light', 'dark']) assert.deepEqual([...read(`bench/race/results/speed-${mode}.svg`).matchAll(/font-weight="600">(\d+)</g)].map(([, n]) => n), speeds.flat());
+  // "faster than the C zlib inside Node": on every file, with both versions of Node, as both come
+  for (const file of ['whole-node22.txt', 'whole-node24.txt']) for (const group of ['size not known', 'gzip, whole file']) assert(Number(results(file)[group]['node:zlib'].worst) > 1, `${file}: ${group}`);
 });
 
 test('the profiler finds the library in a folder with a space in its name', { skip: 'Bun' in globalThis && 'needs the profiler of Node' }, () => {

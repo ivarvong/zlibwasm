@@ -1,8 +1,8 @@
-// node bench/compare.js OTHER_CHECKOUT [--processes=4] [--rounds=9] [--only=text]
+// node bench/compare.js OTHER_CHECKOUT [--processes=5] [--rounds=9] [--only=text]
 // Is this checkout faster than another one? Both run in the same process, by
-// turns, on the workloads of bench.js at a quarter of their size. Shown is the
-// ratio of their times (above 1: this one is faster), as the median over several
-// processes, with the lowest and the highest. Differences below 1 or 2 percent
+// turns, on the workloads of bench.js at a quarter of their size (the small
+// streams are the same). Shown is the ratio of their times (above 1: this one is
+// faster), as the median over several processes, with the lowest and the highest. Differences below 1 or 2 percent
 // are noise; compare a checkout with a copy of itself to see how much.
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { MiB, workloads } from './workloads.js';
 
 const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? otherwise;
 const other = process.argv[2], rounds = Number(option('rounds', 9)), self = fileURLToPath(import.meta.url);
-if (!other || other.startsWith('--')) throw new Error('usage: node bench/compare.js OTHER_CHECKOUT [--processes=4] [--rounds=9] [--only=text]');
+if (!other || other.startsWith('--')) throw new Error('usage: node bench/compare.js OTHER_CHECKOUT [--processes=5] [--rounds=9] [--only=text]');
 const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) * q)];
 
 if (process.argv.includes('--child')) {
@@ -40,7 +40,7 @@ if (process.argv.includes('--child')) {
   console.log(JSON.stringify(cases.map(({ name, bytes, times }) => [name, ...times.map((t) => bytes / MiB / quantile(t, 0.25) * 1000)])));
 } else {
   /** @type {Map<string, number[][]>} */ const results = new Map();
-  for (let i = 0; i < Number(option('processes', 4)); i++) {
+  for (let i = 0; i < Number(option('processes', 5)); i++) {
     for (const [name, a, b] of JSON.parse(execFileSync(process.execPath, [self, ...process.argv.slice(2), '--child'], { encoding: 'utf8' }))) results.set(name, [...(results.get(name) ?? []), [a, b]]);
   }
   console.log(`${'MiB/s'.padEnd(40)}   other    this   ratio (low to high)`);

@@ -1,2 +1,9 @@
 node_modules/
 *.cpuprofile
+
+# what bench/race/README.md puts here
+/corpus/
+/libs/
+/libdeflate/
+/zlib/
+/zrace/

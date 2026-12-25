@@ -1,5 +1,7 @@
 // The data that bench.js, compare.js and profile.js run on. It is part of the
-// Node binary itself, or generated, so there is nothing to fetch.
+// Node binary itself, or generated, so there is nothing to fetch. That makes it
+// good for comparing two versions of this library, and for nothing more: the text
+// is random words from a short list. Real files are in race/.
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { random } from '../tests/streams.js';
@@ -8,7 +10,7 @@ export const MiB = 2 ** 20;
 const WORDS = 'the of and stream window byte output input length distance block table code symbol match literal copy buffer memory state budget checksum header trailer member format zlib gzip deflate error result step loop load store shift mask bits index entry count offset base extra root fast slow path'.split(' ');
 const { Z_HUFFMAN_ONLY } = zlib.constants;
 
-/** Text of random words, JSON lines, and machine code, always the same. */
+/** Text of random words, JSON lines, and machine code, always the same for one version of Node. */
 export function sources(r = random(1)) {
   const pieces = (n, one) => { const parts = []; for (let i = 0, size = 0; size < n; i++) { const part = one(i); parts.push(part); size += part.length; } return Buffer.from(parts.join('')); };
   return {
@@ -16,7 +18,7 @@ export function sources(r = random(1)) {
     text: (n) => pieces(n, () => WORDS[Math.min(r(WORDS.length), r(WORDS.length))] + r.pick([' ', ' ', ' ', ', ', '. ', '\n'])),
     json: (n) => pieces(n, (i) => JSON.stringify({ id: i, user: r.pick(WORDS) + r(1000), ok: r(9) > 0, ms: r(1e5) / 100, tags: [r.pick(WORDS), r.pick(WORDS)] }) + '\n'),
     executable() {
-      const sample = fs.readFileSync(process.execPath).subarray(8 * MiB, 24 * MiB);
+      const sample = fs.readFileSync(process.execPath).subarray(12 * MiB, 28 * MiB);
       if (sample.length < 16 * MiB) throw new Error(`${process.execPath} is too small to take 16 MiB of machine code from. Where Node is built with a shared library, use one that is not.`);
       return sample;
     },

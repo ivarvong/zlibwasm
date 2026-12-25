@@ -1,0 +1,21 @@
+Node v24.24.0, its zlib 1.4-02826db; Intel(R) Xeon(R) Processor @ 2.10GHz, x64; level 6, whole files; median of 3 processes, best of 3 rounds
+
+one stream, input in chunks of 64 KiB: MiB of output per second, and how many times as fast zlibwasm is
+                            dickens  mozilla       mr      nci  ooffice     osdb  reymont    samba      sao  webster    x-ray      xml canada.j citm_cat twitter.     mean  Silesia    worst     best
+zlibwasm                        694      417      622     1119      414      566      829      746      329      595      288     1037      878     1678     1161      678      588
+DecompressionStream             144      163      164      281      113      159      161      193      117      168      117      254      174      350      295      179      163
+                               4.83     2.57     3.77     4.20     3.79     3.54     5.14     3.77     2.81     3.60     2.46     4.27     5.05     4.77     3.98     3.81     3.64     2.46     5.14
+createInflate                   169      189      198      319      142      201      194      204      145      189      135      290      208      479      348      213      192
+                               4.11     2.27     3.18     3.42     2.91     2.80     4.34     3.56     2.28     3.07     2.16     3.66     4.23     3.53     3.34     3.19     3.07     2.16     4.34
+createInflate, 1 MiB            283      286      302      783      210      314      337      408      189      302      172      607      370     1913      852      386      317
+                               2.45     1.53     2.09     1.42     2.01     1.87     2.44     1.85     1.75     1.93     1.67     1.71     2.39     0.92     1.36     1.78     1.87     0.92     2.45
+
+eight streams at once: MiB of output per second, and how many times as fast zlibwasm is
+                            dickens  mozilla       mr      nci  ooffice     osdb  reymont    samba      sao  webster    x-ray      xml canada.j citm_cat twitter.     mean  Silesia    worst     best
+zlibwasm                        681      435      579      849      401      550      815      736      321      563      279     1066      845     1581     1108      649      564
+DecompressionStream             559      556      554      495      437      607      589      670      396      559      407      583      606      625      559      541      528
+                               1.23     0.78     1.01     1.66     0.90     0.91     1.38     1.10     0.81     1.01     0.69     1.80     1.40     2.56     2.00     1.19     1.06     0.69     2.56
+createInflate                   576      700      633      574      493      670      632      782      482      683      469      779      659      700      697      628      614
+                               1.18     0.61     0.89     1.45     0.81     0.82     1.25     0.93     0.66     0.82     0.59     1.37     1.29     2.28     1.58     1.03     0.91     0.59     2.28
+createInflate, 1 MiB           1004      845      982     1518      748     1145     1049     1387      716      862      687     1854     1116     2970     1677     1137     1018
+                               0.68     0.53     0.57     0.56     0.53     0.48     0.78     0.53     0.45     0.67     0.42     0.58     0.76     0.54     0.66     0.57     0.56     0.42     0.78
