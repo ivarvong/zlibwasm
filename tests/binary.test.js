@@ -149,6 +149,7 @@ for (const seed of [5, 15, 25, 35]) test(`random expressions have the value that
 });
 
 test("and there is no instruction in the assembler's table that they never try", () => {
+  new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)); // where this is not allowed, as in a Worker, they have not run either
   const known = new Set(file('tools/wat.js').toString().match(/\b(?:[if]\d\d(?:x\d+)?|v128|local|global|memory)\.[a-z]\w*/g));
   assert.deepEqual([...known].filter((name) => !used.has(name)), ['memory.copy', 'memory.fill', 'memory.size', 'memory.grow']);
 });
