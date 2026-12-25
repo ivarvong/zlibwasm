@@ -426,7 +426,7 @@ for (const [format, data, open] of /** @type {const} */ ([['zlib', compressed.sm
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); instances++; } };
   try {
     const turns = await turnsIn(() => Promise.all(Array.from({ length: 2000 }, async () => { assert.equal((await collect(source(data).pipeThrough(open()))).toString(), 'small'); })));
-    assert(turns >= 15 && turns <= 20, `${turns} turns for 2000 streams`); // a new one counts as 20 KiB
+    assert(turns <= 20 && (turns >= 15 || /** @type {any} */ (globalThis).scheduler?.wait), `${turns} turns for 2000 streams`); // a new one counts as 20 KiB; in workerd these turns are not used
   } finally { WebAssembly.Instance = Instance; }
   assert(instances <= 1, `${instances} instances`);
 });
