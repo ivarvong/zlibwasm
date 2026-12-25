@@ -6,7 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { campaign } from './workerd-requests.js';
 import { run, serve } from './workerd.js';
 
-const { WORKERD } = process.env, skip = !WORKERD && 'no WORKERD', HELLO = `Uint8Array.from([${[...deflateSync('hello')]}])`;
+const { WORKERD } = process.env, skip = !WORKERD ? 'no WORKERD' : 'Bun' in globalThis && 'more than the five seconds of a test in Bun; under Node it is the same workerd', HELLO = `Uint8Array.from([${[...deflateSync('hello')]}])`;
 const modules = ['streams', 'lives', 'buffers', 'errors', 'steps', 'rfc'].map((name) => fileURLToPath(new URL(`${name}.test.js`, import.meta.url)));
 const STREAMS = [[], ['typescript_implemented_streams']]; // workerd has two implementations
 
