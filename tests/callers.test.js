@@ -288,6 +288,28 @@ test('works with what the platform makes of streams', async () => {
   assert.throws(() => inflateStream('zlib').readable.getReader({ mode: 'byob' }), TypeError);
 });
 
+test('a `pipeline` of Node that a signal stops says so, and not what the stream heard of it', { skip: 'Bun' in globalThis && 'its pipeline knows no pair of streams, not even one of its own' }, async () => {
+  for (const pieces of [1, 50]) {
+    const stop = new AbortController(), chunks = Array.from({ length: pieces }, (_, i) => stored.subarray(i * stored.length / pieces, (i + 1) * stored.length / pieces));
+    const slow = new Writable({ highWaterMark: 1, write(chunk, _, done) { setTimeout(done, 2); stop.abort(); } });
+    await assert.rejects(soon(pipeline(Readable.from(chunks), inflateStream('zlib'), slow, { signal: stop.signal })), { name: 'AbortError', code: 'ABORT_ERR' });
+  }
+});
+
+test('an abort comes through where a test has replaced the microtasks as well as the timers', async () => {
+  const { queueMicrotask } = globalThis, { writable, readable } = inflateStream('zlib'), writer = writable.getWriter(), reason = new Error('enough');
+  writer.closed.catch(() => {});
+  globalThis.queueMicrotask = () => {};
+  try {
+    const writing = writer.write(stored);
+    await turn();
+    const aborting = writer.abort(reason);
+    await assert.rejects(soon(writing), reason);
+    await soon(aborting);
+  } finally { globalThis.queueMicrotask = queueMicrotask; }
+  await assert.rejects(readable.getReader().read(), reason);
+});
+
 test('both ends can go to a worker', { skip: 'Bun' in globalThis && 'Bun cannot transfer streams' }, async () => {
   const worker = new Worker(`const { parentPort } = require('node:worker_threads');
     parentPort.once('message', async ({ readable, writable }) => {

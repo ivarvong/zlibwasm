@@ -58,7 +58,7 @@ export async function load({ edit = (text) => text, make = 2, room = 4, turn = I
   text = swap(text, 'const acquire = () => ', 'const acquire = (life = hooks.life()) => hooks.lease(');
   text = swap(text, 'const begin = () => {\n    inflater = acquire();', 'const life = hooks.life(), begin = () => {\n    inflater = acquire(life);');
   text = swap(text, 'const release = (inflater) => {', 'const release = (leased) => { const inflater = hooks.back(leased);');
-  text = swap(text, 'const { performance } = /** @type {any} */ (globalThis);', 'const performance = undefined;'); // what comes of an order must not hang on the clock
+  text = swap(text, 'const { performance, queueMicrotask } = /** @type {any} */ (globalThis);', 'const performance = undefined;'); // what comes of an order must not hang on the clock
   const lib = await import(`data:text/javascript;base64,${Buffer.from(`${text}\nexport const hooks = {}; // number ${++loaded}, or it would be the same module as before`).toString('base64')}`);
   const module = new WebAssembly.Module(fs.readFileSync(fileURLToPath(new URL('../lib/inflate.wasm', import.meta.url)))), leases = new WeakMap();
   const small = () => { const { exports } = new WebAssembly.Instance(module); return { ...exports, step: (n) => exports.step(Math.min(n, make)), begin: () => Math.min(exports.begin(), room) }; };
