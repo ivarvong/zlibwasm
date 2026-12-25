@@ -342,12 +342,18 @@ async function having(globals, run) {
   }
 }
 // A stream belongs to the entry that was there when it began, so it has to begin inside of `run`.
-/** Counts the turns that the event loop gets while `run` runs, on a clock that goes on by `ms` whenever somebody looks. */
-async function turnsIn(run, ms = 0) {
-  const { setImmediate, performance } = globalThis, own = Object.getOwnPropertyDescriptor(performance, 'now');
-  let turns = 0, time = 0;
+/** Runs something on a clock that goes on by `ms` whenever somebody looks, so that it goes the same way on a slow machine. */
+async function clocked(ms, run) {
+  const { performance } = globalThis, own = Object.getOwnPropertyDescriptor(performance, 'now');
+  let time = 0;
   Object.defineProperty(performance, 'now', { value: () => time += ms, configurable: true, writable: true });
-  try { await having({ setImmediate(...args) { turns++; return setImmediate(...args); } }, run); } finally { if (own) Object.defineProperty(performance, 'now', own); else delete performance.now; }
+  try { return await run(); } finally { if (own) Object.defineProperty(performance, 'now', own); else delete performance.now; }
+}
+/** Counts the turns that the event loop gets while `run` runs, on such a clock. */
+async function turnsIn(run, ms = 0) {
+  const { setImmediate } = globalThis;
+  let turns = 0;
+  await clocked(ms, () => having({ setImmediate(...args) { turns++; return setImmediate(...args); } }, run));
   return turns;
 }
 
@@ -390,7 +396,7 @@ for (const [format, open] of /** @type {const} */ ([['zlib', () => inflateStream
     for (let n = i; n >= 0; n--) await turn();
   }
   // Nor one that comes in many small pieces: every piece is a step, but it does not wait for all the bombs before each.
-  const { performance } = globalThis, { now } = performance, small = plain.subarray(-300), data = zlib.deflateSync(small);
+  const small = plain.subarray(-300), data = zlib.deflateSync(small);
   const inPieces = async (size) => {
     let turns = 0, counting = true;
     (function count() { turns++; if (counting) setImmediate(count); })();
@@ -398,10 +404,8 @@ for (const [format, open] of /** @type {const} */ ([['zlib', () => inflateStream
     counting = false;
     assert(turns <= 100, `${turns} turns for ${Math.ceil(data.length / size)} pieces`);
   };
-  let time = 0;
-  await inPieces(1);
-  performance.now = () => time += 1000; // each step takes a second: that is not the fault of a small stream, so it stays where it is
-  try { await inPieces(80); } finally { performance.now = now; }
+  await clocked(0, () => inPieces(1));
+  await clocked(1000, () => inPieces(80)); // each step takes a second: that is not the fault of a small stream, so it stays where it is
   for (const { reader } of bombs) reader.cancel();
   await reading;
 });
@@ -564,7 +568,7 @@ function inBrowser(run, { timers = true, lost = 0, channel = true, document } = 
   const { setImmediate } = globalThis, messages = [], due = [];
   let open = 0;
   class MessageChannel { constructor() { assert.equal(open++, 0, 'two messages on their way'); } port1 = { onmessage() {}, close() { open--; } }; port2 = { postMessage: () => { if (lost-- <= 0) messages.push(() => this.port1.onmessage()); } }; }
-  return having({ setImmediate: undefined, setTimeout: (fn) => { assert(!due.includes(fn), 'two timers of the same kind'); due.push(fn); }, MessageChannel: channel ? MessageChannel : undefined, document }, async () => {
+  return having({ setImmediate: undefined, setTimeout: (fn) => { assert(!due.includes(fn), 'two timers of the same kind'); due.push(fn); }, MessageChannel: channel ? MessageChannel : undefined, document }, () => clocked(0, async () => {
     let over = false;
     const running = run().finally(() => { over = true; });
     for (let idle = 0; ; idle++) {
@@ -574,20 +578,18 @@ function inBrowser(run, { timers = true, lost = 0, channel = true, document } = 
       if (message) idle = 0; else if (idle > 1000) throw new Error('it waits, and nothing comes');
       (message ?? (timers ? due.shift() : undefined))?.();
     }
-  });
+  }));
 }
 
 test('a timer stops a bomb, or several, where an event loop takes every message before any timer', async () => {
-  const { performance } = globalThis, { now } = performance;
   for (const many of [1, 3]) {
     const sizes = Array(many).fill(0);
-    performance.now = () => 0; // so that only bytes count, and the numbers are always the same
     await inBrowser(async () => {
       const pairs = sizes.map(() => quiet(gunzipStream()));
       for (const { writer } of pairs) writer.write(bomb).catch(() => {});
       setTimeout(() => { for (const { reader } of pairs) reader.cancel(); });
       await Promise.all(pairs.map(async ({ reader }, i) => { for (let next; !(next = await reader.read()).done;) sizes[i] += next.value.length; }));
-    }).finally(() => { performance.now = now; });
+    });
     const all = sizes.reduce((a, b) => a + b);
     assert(all < 40 * 2 ** 20, `${many} at once: ${all / 2 ** 20} MiB before the timer`);
     assert(Math.min(...sizes) > all / many / 2, 'one of them goes first');
@@ -661,10 +663,9 @@ test('nor while it lets the event loop go on', async () => {
 
 test('a write whose bytes have all been delivered has not failed, whenever the stream is given up', async () => {
   const chunk = Buffer.concat([zlib.deflateSync('one'), Buffer.from('two')]);
-  const { performance } = globalThis, { now } = performance;
   let delivered = 0;
-  performance.now = () => 0; // or on a busy machine each of them would wait for a turn, and be given up before
-  for (const end of ['cancel', 'abort']) for (let ticks = 0; ticks < 16; ticks++) {
+  // the clock stands still, or on a busy machine each of them would wait for a turn, and be given up before
+  await clocked(0, async () => { for (const end of ['cancel', 'abort']) for (let ticks = 0; ticks < 16; ticks++) {
     await collect(source(compressed.small).pipeThrough(inflateStream('zlib'))); // if a turn is due, this one takes it
     const got = [], { writer, reader } = quiet(inflateStream('zlib', { onTrailing: (bytes) => { got.push(...bytes); } })), writing = writer.write(chunk).then(() => 'fine', () => 'failed');
     for (const reads of [reader.read(), reader.read()]) reads.catch(() => {});
@@ -672,8 +673,7 @@ test('a write whose bytes have all been delivered has not failed, whenever the s
     (end === 'cancel' ? reader.cancel() : writer.abort()).catch(() => {});
     const how = await soon(writing);
     if (got.length) { delivered++; assert.equal(how, 'fine', `${end} after ${ticks} microtasks`); }
-  }
-  performance.now = now;
+  } });
   assert(delivered > 4 && delivered < 32, `${delivered}`);
 });
 
