@@ -6,7 +6,7 @@ The source, `src/inflate.wat`, says what each part does. This page says why it i
 
 **A step machine, not a function.** An inflater that is one long loop is simple until the input ends in the middle of a code, or the caller wants control back. So the decoder is a set of states and a `step(budget)` that runs them until the budget, the input or the room for output is used up. Everything it needs to go on is in globals and memory. Cutting a stream into pieces cannot change its meaning, and the tests hold it to that down to one byte in and one byte out.
 
-**One instance per stream.** State lives at constant addresses, so the inner loop has no base pointer to carry, and two streams cannot reach each other's data. An instance is 192 KiB and takes tens of microseconds to make.
+**One instance per stream.** State lives at constant addresses, so the inner loop has no base pointer to carry, and two streams cannot reach each other's data. An instance is 192 KiB and takes tens of microseconds to make in Node, and a millisecond or two in Bun.
 
 **The memory is fixed.** Three pages, minimum and maximum. In order: results and small tables, the CRC table, decoding tables, 64 KiB of input, and 88 KiB of output, of which 32 KiB serve as deflate's window. So a step makes 56 KiB at most. Output is written straight ahead. When less than 1 KiB of room is left, the last 32 KiB move down to the start, so a match never has to wrap around.
 

@@ -9,15 +9,15 @@ import { check } from './check.js';
 import { random, randomCase } from './streams.js';
 
 // In parts, because Bun gives a test five seconds.
-for (const seed of [2, 12, 22]) test(`random streams, as shipped, seed ${seed}`, () => {
+for (const seed of [2, 12, 22, 32, 42, 52]) test(`random streams, as shipped, seed ${seed}`, () => {
   const r = random(seed), inflater = new Inflater();
-  for (let i = 0; i < 500; i++) check(r, inflater, randomCase(r));
+  for (let i = 0; i < 250; i++) check(r, inflater, randomCase(r));
 });
 
-test('random streams, with every memory access checked', () => {
-  const { inflater: checked, stats } = boundsChecked(), r = random(3);
-  for (let i = 0; i < 250; i++) check(r, checked, randomCase(r));
-  assert(stats.checked > 1e6);
+for (const seed of [3, 13]) test(`random streams, with every memory access checked, seed ${seed}`, () => {
+  const { inflater: checked, stats } = boundsChecked(), r = random(seed);
+  for (let i = 0; i < 125; i++) check(r, checked, randomCase(r));
+  assert(stats.checked > 4e5);
 });
 
 test('the memory check does catch a stray access', () => {

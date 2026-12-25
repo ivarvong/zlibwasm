@@ -133,9 +133,11 @@ function randomModule(r, n, depth) {
   return { text: `${head}\n${funcs.join('\n')})`, values };
 }
 
-test('random expressions have the value that the specification gives them', () => {
-  const r = random(5), used = new Set();
-  for (let i = 0; i < 60; i++) {
+const used = new Set();
+// in parts, because Bun gives a test five seconds
+for (const seed of [5, 15, 25, 35]) test(`random expressions have the value that the specification gives them, seed ${seed}`, () => {
+  const r = random(seed);
+  for (let i = 0; i < 15; i++) {
     const { text, values } = randomModule(r, 30, 5), wasm = assemble(parse(text)), { exports } = new WebAssembly.Instance(new WebAssembly.Module(wasm));
     assert.deepEqual(disassemble(wasm), read(text));
     values.forEach((value, j) => {
@@ -144,7 +146,9 @@ test('random expressions have the value that the specification gives them', () =
     });
     for (const [name] of text.matchAll(/[\w.]+/g)) used.add(name);
   }
-  // Is there an instruction in the assembler's table that this never tries?
+});
+
+test("and there is no instruction in the assembler's table that they never try", () => {
   const known = new Set(file('tools/wat.js').toString().match(/\b(?:[if]\d\d(?:x\d+)?|v128|local|global|memory)\.[a-z]\w*/g));
   assert.deepEqual([...known].filter((name) => !used.has(name)), ['memory.copy', 'memory.fill', 'memory.size', 'memory.grow']);
 });

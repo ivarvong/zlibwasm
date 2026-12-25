@@ -22,7 +22,7 @@ export default test;`;
 // tests that ask for something of Node's that has another name in workerd, or none
 const NODE_ONLY = {
   'makes output only when it is read': 'makes 256 MiB of input at once',
-  'the event loop gets a turn for every 2 MiB, and not after each step': 'is about lib/index.js',
+  'the event loop gets a turn for every 2 MiB, and not after each step, or for every 2 ms, if that is less': 'is about lib/index.js',
   'nor do many small chunks hold it up': 'is about lib/index.js',
   'a turn that cannot be had is an error, and not the end of the output': 'is about lib/index.js',
   'a timer stops a bomb, or several, where an event loop takes every message before any timer': 'is about lib/index.js',

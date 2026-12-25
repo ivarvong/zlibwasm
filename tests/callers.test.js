@@ -176,16 +176,15 @@ test('nor is one that is detached behind the end, before the stream has seen it'
   for (const promise of [writing, result, reader.read()]) await assert.rejects(soon(promise), { name: 'TypeError', message: 'the ArrayBuffer of a chunk was detached or resized before its write had settled' });
 });
 
-test('a call that runs out of stack, wherever it does, leaves nothing behind for the next', () => {
-  const two = Buffer.concat([file, file]), check = zlib.crc32(large), calls = [() => same(inflateSync(stored, 'zlib').output, large), () => same(gunzipSync(two), Buffer.concat([text, text])), () => assert.equal(crc32(large), check)];
-  for (const call of calls) for (let size = 0; size < 6; size++) {
-    let failed = 0;
-    // each level that has caught the error tries again, with a little more room than the one before
-    const deeper = (...args) => { try { deeper(...args); } catch (error) { if (!(error instanceof RangeError)) throw error; failed++; call(); } };
-    deeper(...Array(size).fill(0));
-    assert(failed > 1);
-    calls.forEach((other) => other());
-  }
+const two = Buffer.concat([file, file]), check = zlib.crc32(large), calls = [() => same(inflateSync(stored, 'zlib').output, large), () => same(gunzipSync(two), Buffer.concat([text, text])), () => assert.equal(crc32(large), check)];
+// in parts, because Bun gives a test five seconds
+for (const [i, call] of calls.entries()) for (let size = 0; size < 6; size++) test(`a call that runs out of stack, wherever it does, leaves nothing behind for the next: ${['inflateSync', 'gunzipSync', 'crc32'][i]}, ${size} arguments`, () => {
+  let failed = 0;
+  // each level that has caught the error tries again, with a little more room than the one before
+  const deeper = (...args) => { try { deeper(...args); } catch (error) { if (!(error instanceof RangeError)) throw error; failed++; call(); } };
+  deeper(...Array(size).fill(0));
+  assert(failed > 1);
+  calls.forEach((other) => other());
 });
 
 /** Streams that wait for the rest of their input, 16 at least, so whatever was idle is in use. Returns what ends them. */
