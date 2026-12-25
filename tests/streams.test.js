@@ -608,6 +608,7 @@ test('a write whose bytes have all been delivered has not failed, whenever the s
   const chunk = Buffer.concat([zlib.deflateSync('one'), Buffer.from('two')]);
   let delivered = 0;
   for (const end of ['cancel', 'abort']) for (let ticks = 0; ticks < 16; ticks++) {
+    await collect(source(compressed.small).pipeThrough(inflateStream('zlib'))); // if a turn is due, this one takes it
     const got = [], { writer, reader } = quiet(inflateStream('zlib', { onTrailing: (bytes) => { got.push(...bytes); } })), writing = writer.write(chunk).then(() => 'fine', () => 'failed');
     for (const reads of [reader.read(), reader.read()]) reads.catch(() => {});
     for (let i = 0; i < ticks; i++) await null;

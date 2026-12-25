@@ -119,7 +119,7 @@ test('no call shows anything of another, or of memory as it was, whatever the si
 const seen = new Set();
 let broken = 0;
 // in parts, because Bun gives a test five seconds
-for (const [size, parts] of [[300, 4], [200000, 9]]) for (let part = 0; part < parts; part++) test(`a call that breaks off, wherever it may, leaves nothing for the next: ${size} bytes, part ${part}`, () => {
+for (const [size, parts] of [[300, 6], [200000, 9]]) for (let part = 0; part < parts; part++) test(`a call that breaks off, wherever it may, leaves nothing for the next: ${size} bytes, part ${part}`, () => {
   const next = [300, 300, 70000, 70000].flatMap((size) => calls(size, 0));
   for (const [name, call, wanted] of calls(size, 0x80).filter((_, i) => i % parts === part)) {
     run(call);
