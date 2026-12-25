@@ -124,6 +124,24 @@ test('and many that begin at the same time share the first turns too', { skip: '
   assert(most > 0.5 && most < 2.5, `${most} MiB in one turn, of which each stream would do 1`);
 });
 
+test('and one whose turns come late does not wait ever longer', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+  // As in a Durable Object that is busy with its storage. In the meantime it sees each of the others come many times, and must not take them for a crowd.
+  const out = inWorker(`
+    import zlib from 'node:zlib';
+    const bomb = zlib.deflateSync(Buffer.alloc(2 ** 22 - 1e5)), data = zlib.deflateSync(Buffer.alloc(2 ** 20, 'request '));
+    let over = false, asks = 0;
+    const inflate = async (data) => { for await (const _ of new Blob([data]).stream().pipeThrough(inflateStream('zlib'))); };
+    for (let i = 0; i < 20; i++) (async () => { while (!over) await inflate(bomb); })();
+    who.run('late', async () => { while (asks < 5) await inflate(data); }).then(() => { over = true; console.log(asks); process.exit(); });
+    globalThis.asked = () => { if (++asks > 100) { console.log('more than 100'); process.exit(); } };`, `
+    const { AsyncLocalStorage } = await import('node:async_hooks');
+    globalThis.who = new AsyncLocalStorage();
+    performance.now = () => 0;
+    const turns = async (n) => { while (n--) await new Promise(setImmediate); };
+    globalThis.scheduler = { wait: () => { if (!who.getStore()) return turns(1); asked(); return turns(50); } };`);
+  assert(Number(out) >= 5, `${out.trim()} turns for 1 MiB`);
+});
+
 test('the examples in the README print what they say', () => {
   const examples = [...read('README.md').matchAll(/^```js\n(.*?)^```$/gms)].map(([, code]) => code);
   assert(examples.length >= 4);
