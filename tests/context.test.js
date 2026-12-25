@@ -54,3 +54,22 @@ for (const [what, some] of [['small and large', [0, 1, 2]], ['small ones only', 
   assert.deepEqual([...wrong], []);
   for (const code of ['transform', 'flush', 'write', 'close', 'abort', 'pull', 'cancel', 'read', 'result', 'result, an error', 'onTrailing', 'stopped']) assert(seen.has(code), `nothing ran for ${code}`);
 });
+
+test('no turn is taken in the name of a request that is long over, however many wait', async () => {
+  // The library asks for the time in each step, and that is where one can see in whose name it is taken.
+  const { performance } = globalThis, own = Object.getOwnPropertyDescriptor(performance, 'now'), now = performance.now.bind(performance), here = new Set(), late = new Map(), bomb = zlib.gzipSync(Buffer.alloc(2 ** 26));
+  let steps = 0;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value() { steps++; const id = who.getStore(); if (!here.has(id)) late.set(id, (late.get(id) ?? 0) + 1); return now(); } });
+  try {
+    // one after the other they give up, so that there is always somebody who waits
+    await Promise.all(Array.from({ length: 120 }, (_, id) => who.run(id, async () => {
+      here.add(id);
+      const reader = new Blob([bomb]).stream().pipeThrough(gunzipStream()).getReader();
+      for (let i = 0; i <= id; i++) await reader.read();
+      await reader.cancel();
+      here.delete(id);
+    })));
+  } finally { if (own) Object.defineProperty(performance, 'now', own); else delete performance.now; }
+  assert(steps > 10000, `${steps}`);
+  assert(Math.max(0, ...late.values()) < 200, JSON.stringify([...late])); // it may have asked for one more turn
+});
