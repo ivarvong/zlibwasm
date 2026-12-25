@@ -447,7 +447,7 @@ test('nor do many small chunks hold it up', async () => {
   reader.read().catch(() => {});
   await soon(writer.write(Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0])));
   const turns = await turnsIn(async () => { for (let i = 0; i < 3000; i++) await writer.write(one); });
-  assert(turns >= 5 && turns <= 10, `${turns} turns for 3000 chunks`);
+  assert(turns >= 3 && turns <= 6, `${turns} turns for 3000 chunks, which count as 12 MiB`);
   await reader.cancel();
 });
 
