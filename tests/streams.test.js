@@ -2,9 +2,9 @@
 // and that everything settles however a stream ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { InflateError, crc32, gunzipStream, gunzipSync, inflateStream, inflateSync } from '../lib/index.js';
+import module from '../lib/inflate-bytes.js';
 import { random } from './streams.js';
 
 const r = random(6);
@@ -361,8 +361,10 @@ test('many streams at once get no more time between two turns than one', async (
   const data = zlib.gzipSync(Buffer.alloc(2 ** 22, 'many streams '));
   for (const many of [50, 300]) {
     let since = 0, most = 0, all = 0;
-    const chance = () => { most = Math.max(most, since); since = 0; if (all < many * 2 ** 22) setTimeout(chance); };
-    setTimeout(chance);
+    // a timer of workerd's takes 2 ms at least, and scheduler.wait(0) no more than the turn
+    const { scheduler } = /** @type {any} */ (globalThis), after = scheduler?.wait ? (run) => scheduler.wait(0).then(run) : setTimeout;
+    const chance = () => { most = Math.max(most, since); since = 0; if (all < many * 2 ** 22) after(chance); };
+    after(chance);
     await Promise.all(Array.from({ length: many }, async () => { for await (const { length } of source(data).pipeThrough(gunzipStream())) { all += length; since += length; } }));
     assert.equal(all, many * 2 ** 22);
     assert(most <= 2 ** 22, `${most / 2 ** 20} MiB of ${many} streams between two turns`);
@@ -441,7 +443,7 @@ test('without a clock, the bytes alone say when the event loop has its turn', as
     Object.defineProperty(globalThis, 'performance', { value: undefined, configurable: true, writable: true });
     try { return await import('../lib/zlibwasm.js?no clock'); } finally { globalThis.performance = performance; }
   })();
-  provide(() => new WebAssembly.Module(fs.readFileSync(new URL('../lib/inflate.wasm', import.meta.url))));
+  provide(() => new WebAssembly.Module(module()));
   assert((await soon(collect(source(compressed.zlib, 997).pipeThrough(open('zlib'))))).equals(plain));
 });
 

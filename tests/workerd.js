@@ -36,7 +36,9 @@ const RUNNER = `
 import { tests } from 'node:test';
 const nodeOnly = ${text(NODE_ONLY)};
 /** Why workerd cannot run this test, if it is not the library that fails. */
-const lacking = (error) => (error?.code === 'ERR_METHOD_NOT_IMPLEMENTED' || /No such module .node:/.test(error) ? String(error.message) : !/[/]lib[/]/.test(error?.stack) && /Wasm code generation disallowed/.test(error) ? 'compiles WebAssembly, see --compile' : undefined);
+const lacking = (error) => error?.code === 'ERR_METHOD_NOT_IMPLEMENTED' || /No such module .node:/.test(error) ? String(error.message)
+  : /No such module .*[?]/.test(error) ? 'needs a second copy of the library, for which this date is too early'
+  : /disallowed.*\\n(?: +at new Module .*\\n)? +at .*\\btests[/]/.test(error?.stack) ? 'compiles WebAssembly, see --compile' : undefined;
 export default { async test(controller, env) {
   const { module, args } = env.run;
   if (env.unsafe) { const { Module } = WebAssembly; WebAssembly.Module = Object.assign(function (bytes) { return env.unsafe.newWasmModule(bytes); }, { imports: Module.imports, exports: Module.exports, customSections: Module.customSections, prototype: Module.prototype }); }
