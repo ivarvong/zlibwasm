@@ -51,7 +51,7 @@ const V1 = {
   'i16x8.extend_low_i8x16_u': (a) => vector(2, [...a.subarray(0, 8)]), 'i16x8.extend_high_i8x16_u': (a) => vector(2, [...a.subarray(8)]),
 };
 const V2 = {
-  'v128.and': by(1, (a, b) => a & b), 'v128.or': by(1, (a, b) => a | b), 'v128.xor': by(1, (a, b) => a ^ b), 'i16x8.add': by(2, (a, b) => a + b), 'i32x4.add': by(4, (a, b) => a + b),
+  'v128.and': by(1, (a, b) => a & b), 'v128.or': by(1, (a, b) => a | b), 'v128.xor': by(1, (a, b) => a ^ b), 'i16x8.add': by(2, (a, b) => a + b), 'i32x4.add': by(4, (a, b) => a + b), 'i16x8.mul': by(2, (a, b) => a * b),
   'i32x4.lt_u': by(4, (a, b) => a < b ? -1 : 0), 'i32x4.le_u': by(4, (a, b) => a <= b ? -1 : 0), 'i32x4.ge_u': by(4, (a, b) => a >= b ? -1 : 0),
   'i8x16.swizzle': (a, b) => vector(1, [...b].map((i) => a[i] ?? 0)),
   'i32x4.dot_i16x8_s': (a, b) => { const x = lanes(a, 2, true), y = lanes(b, 2, true); return vector(4, [0, 2, 4, 6].map((i) => x[i] * y[i] + x[i + 1] * y[i + 1])); },

@@ -291,7 +291,7 @@ test('the most one round of the fast loop can write: three matches of 32 bytes a
   const streams = Array.from({ length: group }, (_, pad) => rounds(stored(stored(new Bits(), 0, plain.subarray(0, 60000)), 0, plain.subarray(60000, near + pad)), 9));
   streams.forEach((data, pad) => { if (pad % 9) assert.equal(run(inflater, data, 'raw').kind, 'done'); else check(r, inflater, { data, format: 'raw' }); });
   // one of them needs all the room that is left for it
-  const tight = new Inflater(new WebAssembly.Instance(new WebAssembly.Module(assemble(parse(expand(source.replace(/(@const FASTOUT +)388/, '$1383')))))).exports);
+  const tight = new Inflater(new WebAssembly.Instance(new WebAssembly.Module(assemble(parse(expand(source.replace(/(@const FASTOUT +)420/, '$1415')))))).exports);
   assert.throws(() => { for (const data of streams) run(tight, data, 'raw'); }, WebAssembly.RuntimeError);
   // and up to the budget, which `run` watches
   const data = rounds(stored(new Bits(), 0, plain.subarray(0, 32)), 150);

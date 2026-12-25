@@ -257,7 +257,7 @@ test('entries that take two codes: a pause at every byte of the input and of the
       const got = run(inflater, data.subarray(0, end), 'raw');
       assert(got.kind === 'truncated' && got.output.equals(output.subarray(0, got.output.length)) && output.length - got.output.length < 40 * (data.length - end + 2), `cut off at ${end}`);
     }
-    for (const budget of [1, 2, 3, 16, 31, 32, 33, 387, 388, 389, 1000]) same(run(inflater, data, 'raw', { budget: () => budget }), `steps of ${budget}`);
+    for (const budget of [1, 2, 3, 16, 31, 32, 33, 419, 420, 421, 1000]) same(run(inflater, data, 'raw', { budget: () => budget }), `steps of ${budget}`);
   }
 });
 

@@ -72,11 +72,11 @@ test('each entry of the tables says what the code says, and two symbols are in o
         if (s < 256) {
           const next = meant[known >> n];
           if (next >= 0 && next < 256 && lit[next] <= Math.min(10, root - n)) { expected = c.LITERAL + 2 * c.ONE + next * 2 ** 16 + s * 256 + n + lit[next]; seen.pairs++; }
-        } else if (s > 256 && s < 284) {
+        } else if (s > 256 && s !== 284) {
           const [base, extra] = LENGTHS[s - 257], length = base + ((known >> n) & (2 ** extra - 1)), taken = n + extra, d = distances[known >> taken];
           if (taken <= root - 2 && d >= 0 && dist[d] <= Math.min(c.DROOT, root - taken)) {
             // copied 16 bytes at a time, a match must not need what it has made itself
-            if (DISTANCES[d][0] >= Math.min(length, 16)) { expected = length * c.ONE + d * 2 ** 19 + (taken + dist[d] + 2) * 256 + taken + dist[d] + DISTANCES[d][1]; seen.whole++; seen.extra += extra; } else seen.near++;
+            if (DISTANCES[d][0] >= Math.min(length, 16)) { expected = Math.min(length, 227) * c.ONE + d * 2 ** 19 + (taken + dist[d] + 2) * 256 + taken + dist[d] + DISTANCES[d][1]; seen.whole++; seen.extra += extra; } else seen.near++;
           }
         }
       }

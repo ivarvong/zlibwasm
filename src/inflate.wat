@@ -83,7 +83,7 @@
 ;;   3  how many bytes this makes, or what else it is
 ;; What there is:
 ;;   literals     one or two of them. Two come from $join.
-;;   a match      3 to 226 bytes, also from $join. The extra bits are those of the distance.
+;;   a match      3 to 226 bytes, or 227 for the longest, 258. Also from $join. The extra bits are those of the distance.
 ;;   LENGTH       a length alone. The code of a distance follows.
 ;;   a distance   0 in byte 3
 ;;   ELSEWHERE    the code is longer than the root. Bits 8..20 say where its table
@@ -111,9 +111,9 @@
 ;; less than SLIDE bytes of room are left the last 32 KiB move down to WB.
 (@const SLIDE     1024)
 ;; The fast loop runs while 8 input bytes and FASTOUT bytes of room are left.
-;; One round writes at most three matches of 32 bytes, one of 258 bytes and 31
-;; bytes past it: 385.
-(@const FASTOUT   388)
+;; One round writes at most three matches of 32 bytes, and one of 258 bytes in
+;; five pieces of 64: 416.
+(@const FASTOUT   420)
 ;; What a block counts for in a step's budget, on top of its bytes. The tables
 ;; of a dynamic block take as long to build as a few kilobytes take to
 ;; decode, and its header can be a dozen bytes. Without this the time of a step
@@ -347,27 +347,29 @@
 
   ;; Adler-32 of [$p, $p+$len): s1 = seed + sum of bytes, s2 = sum of all
   ;; the s1, both mod 65521. The modulo is taken once per block of at most
-  ;; 5552 bytes, the most for which 255*n*(n+1)/2 + (n+1)*65520 < 2^32.
-  ;; For the first k = 32*m bytes of a block, with groups j of 32 bytes b:
+  ;; 5504 bytes. It could be 5552, the most for which 255*n*(n+1)/2 + (n+1)*65520 < 2^32,
+  ;; but that is not a multiple of 64.
+  ;; For the first k = 64*m bytes of a block, with groups j of 64 bytes b:
   ;;   s1' = s1 + sum b
-  ;;   s2' = s2 + k*s1 + 32 * sum_j(bytes summed before group j) + sum_j sum_i (32-i)*b[j][i]
-  ;; The last sum is taken by pairs of bytes: (31-i)*(b[i]+b[i+1]) + b[i] for
-  ;; even i. $c0 and $c1 add up the pairs of each column and $ev the even bytes,
-  ;; in 16 bits, and the weights are applied once per run of 64 groups. A pair is at
-  ;; most 510, and 64 of those are below 2^15; twice 64 even bytes are below 2^16.
+  ;;   s2' = s2 + k*s1 + 64 * sum_j(bytes summed before group j) + sum_j sum_i (64-i)*b[j][i]
+  ;; The last sum is taken by pairs of bytes: (63-i)*(b[i]+b[i+1]) + b[i] for
+  ;; even i. $c0 to $c3 add up the pairs of each column in 16 bits, and the weights
+  ;; are applied once per run of 32 groups. A pair is at most 510: 32 of those are
+  ;; below 2^15, and 4 * 32 of them, the most in a lane of $g, below 2^16.
   ;; $vs is the running byte sum, $vp the sum of $vs before each group and $vw
   ;; the weighted sum. Every partial sum is at most the exact s2', so u32 lanes
   ;; cannot wrap.
   (func $adler32 (export "adler32") (param $adler i32) (param $p i32) (param $len i32) (result i32)
     (local $s1 i32) (local $s2 i32) (local $n i32) (local $k i32) (local $end i32) (local $stop i32)
-    (local $v v128) (local $t v128) (local $vs v128) (local $vp v128) (local $vw v128) (local $ev v128) (local $g v128) (local $c0 v128) (local $c1 v128)
+    (local $v v128) (local $t v128) (local $vs v128) (local $vp v128) (local $vw v128) (local $w v128) (local $g v128)
+    (local $c0 v128) (local $c1 v128) (local $c2 v128) (local $c3 v128)
     (local.set $s1 (i32.and (local.get $adler) (i32.const 0xffff)))
     (local.set $s2 (i32.shr_u (local.get $adler) (i32.const 16)))
     (block $done (loop $block
       (br_if $done (i32.eqz (local.get $len)))
-      (local.set $n (call $min (local.get $len) (i32.const 5552)))
+      (local.set $n (call $min (local.get $len) (i32.const 5504)))
       (local.set $len (i32.sub (local.get $len) (local.get $n)))
-      (if (local.tee $k (i32.and (local.get $n) (i32.const -32)))
+      (if (local.tee $k (i32.and (local.get $n) (i32.const -64)))
         (then
           (local.set $n (i32.sub (local.get $n) (local.get $k)))
           (local.set $s2 (i32.add (local.get $s2) (i32.mul (local.get $s1) (local.get $k))))
@@ -375,28 +377,46 @@
           (local.set $end (i32.add (local.get $p) (local.get $k)))
           (loop $run
             (local.set $stop (call $min (local.get $end) (i32.add (local.get $p) (i32.const 2048))))
-            (local.set $ev (v128.const i64x2 0 0)) (local.set $c0 (local.get $ev)) (local.set $c1 (local.get $ev))
+            (local.set $w (v128.const i64x2 0 0))
+            (local.set $c0 (local.get $w)) (local.set $c1 (local.get $w)) (local.set $c2 (local.get $w)) (local.set $c3 (local.get $w))
             (loop $group
               (local.set $vp (i32x4.add (local.get $vp) (local.get $vs)))
               (local.set $v (v128.load align=1 (local.get $p)))
+              (local.set $w (i16x8.add (local.get $w) (local.get $v)))
               (local.set $t (i16x8.extadd_pairwise_i8x16_u (local.get $v)))
               (local.set $c0 (i16x8.add (local.get $c0) (local.get $t)))
-              (local.set $ev (i16x8.add (local.get $ev) (v128.and (local.get $v) (v128.const i16x8 255 255 255 255 255 255 255 255))))
               (local.set $g (local.get $t))
               (local.set $v (v128.load offset=16 align=1 (local.get $p)))
+              (local.set $w (i16x8.add (local.get $w) (local.get $v)))
               (local.set $t (i16x8.extadd_pairwise_i8x16_u (local.get $v)))
               (local.set $c1 (i16x8.add (local.get $c1) (local.get $t)))
-              (local.set $ev (i16x8.add (local.get $ev) (v128.and (local.get $v) (v128.const i16x8 255 255 255 255 255 255 255 255))))
+              (local.set $g (i16x8.add (local.get $g) (local.get $t)))
+              (local.set $v (v128.load offset=32 align=1 (local.get $p)))
+              (local.set $w (i16x8.add (local.get $w) (local.get $v)))
+              (local.set $t (i16x8.extadd_pairwise_i8x16_u (local.get $v)))
+              (local.set $c2 (i16x8.add (local.get $c2) (local.get $t)))
+              (local.set $g (i16x8.add (local.get $g) (local.get $t)))
+              (local.set $v (v128.load offset=48 align=1 (local.get $p)))
+              (local.set $w (i16x8.add (local.get $w) (local.get $v)))
+              (local.set $t (i16x8.extadd_pairwise_i8x16_u (local.get $v)))
+              (local.set $c3 (i16x8.add (local.get $c3) (local.get $t)))
               (local.set $g (i16x8.add (local.get $g) (local.get $t)))
               (local.set $vs (i32x4.add (local.get $vs) (i32x4.extadd_pairwise_i16x8_u (local.get $g))))
-              (br_if $group (i32.lt_u (local.tee $p (i32.add (local.get $p) (i32.const 32))) (local.get $stop))))
-            (local.set $vw (i32x4.add (local.get $vw) (i32x4.extadd_pairwise_i16x8_u (local.get $ev))))
-            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c0) (v128.const i16x8 31 29 27 25 23 21 19 17))))
-            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c1) (v128.const i16x8 15 13 11 9 7 5 3 1))))
+              (br_if $group (i32.lt_u (local.tee $p (i32.add (local.get $p) (i32.const 64))) (local.get $stop))))
+            ;; The even bytes come for free. A lane of $g is now even + odd, and one of $w is even + 256 * odd,
+            ;; modulo 65536, so 257 * $w - 256 * $g is even + 65536 * odd.
+            (local.set $g (i16x8.add (i16x8.add (local.get $c0) (local.get $c1)) (i16x8.add (local.get $c2) (local.get $c3))))
+            (local.set $w (i16x8.add (i16x8.mul (local.get $w) (v128.const i16x8 257 257 257 257 257 257 257 257))
+              (i16x8.mul (local.get $g) (v128.const i16x8 65280 65280 65280 65280 65280 65280 65280 65280))))
+            (local.set $vw (i32x4.add (local.get $vw) (i32x4.extadd_pairwise_i16x8_u (local.get $w))))
+            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c0) (v128.const i16x8 63 61 59 57 55 53 51 49))))
+            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c1) (v128.const i16x8 47 45 43 41 39 37 35 33))))
+            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c2) (v128.const i16x8 31 29 27 25 23 21 19 17))))
+            (local.set $vw (i32x4.add (local.get $vw) (i32x4.dot_i16x8_s (local.get $c3) (v128.const i16x8 15 13 11 9 7 5 3 1))))
             (br_if $run (i32.lt_u (local.get $p) (local.get $end))))
           (local.set $s1 (i32.add (local.get $s1) (call $hsum (local.get $vs))))
           (local.set $s2 (i32.add (local.get $s2)
-            (i32.add (i32.mul (call $hsum (local.get $vp)) (i32.const 32)) (call $hsum (local.get $vw)))))))
+            (i32.add (i32.mul (call $hsum (local.get $vp)) (i32.const 64)) (call $hsum (local.get $vw)))))))
       (block $end (loop $next
         (br_if $end (i32.eqz (local.get $n)))
         (local.set $s1 (i32.add (local.get $s1) (i32.load8_u (local.get $p))))
@@ -661,13 +681,14 @@
                 (local.set $p (i32.add (local.get $p) (local.get $gap)))
                 (br_if $next (i32.lt_u (local.tee $k (i32.add (local.get $k) (i32.const 16))) (local.get $end)))))))
         (else
-          ;; 256 is the end of the block, and 284 and 285 are for lengths that do not fit in byte 3
+          ;; 256 is the end of the block, and 284 is for lengths that do not fit in byte 3. That of 285, 258,
+          ;; does not either, but very compressible data is made of it: it goes there as 227.
           (local.set $extra (i32.sub (i32.and (local.get $e) (i32.const 63)) (local.get $n)))
-          (if (i32.and (i32.lt_u (i32.sub (local.get $sym) (i32.const 257)) (i32.const 27))
+          (if (i32.and (i32.or (i32.lt_u (i32.sub (local.get $sym) (i32.const 257)) (i32.const 27)) (i32.eq (local.get $sym) (i32.const 285)))
                        (i32.le_u (i32.add (local.get $n) (local.get $extra)) (i32.sub (local.get $root) (i32.const 2))))
             (then
               ;; each value of the extra bits makes a code of its own, of $n + $extra bits
-              (local.set $len (i32.load offset=LBASE (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255))))
+              (local.set $len (call $min (i32.load offset=LBASE (i32.and (i32.shr_u (local.get $e) (i32.const 16)) (i32.const 255))) (i32.const 227)))
               (local.set $n (i32.add (local.get $n) (local.get $extra)))
               (local.set $most (i32x4.splat (i32.shl (i32.sub (i32.add (local.get $root) (i32.const 2)) (local.get $n)) (i32.const 8))))
               (local.set $end (i32.shl (i32.const 4) (i32.sub (local.get $root) (local.get $n))))
@@ -987,13 +1008,15 @@
       (if (i32.lt_u (local.get $e) (i32.const LENGTH))
         (then ;; a match of 33 bytes or more; $join has seen to it that its distance is at least 16
           (br_if $far (i32.lt_u (local.get $src) (i32.const WB-PLACE)))   ;; I4
-          (local.set $end (i32.add (local.get $wp) (local.get $len)))
+          (local.set $end (i32.add (i32.add (local.get $wp) (local.get $len)) (i32.mul (i32.gt_u (local.get $len) (i32.const 226)) (i32.const 31))))
           (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
           (loop $chunk
             (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
             (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
-            (local.set $src (i32.add (local.get $src) (i32.const 32)))
-            (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 32))) (local.get $end))))
+            (v128.store offset=32 align=1 (local.get $wp) (v128.load offset=PLACE+32 align=1 (local.get $src)))
+            (v128.store offset=48 align=1 (local.get $wp) (v128.load offset=PLACE+48 align=1 (local.get $src)))
+            (local.set $src (i32.add (local.get $src) (i32.const 64)))
+            (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 64))) (local.get $end))))
           (local.set $wp (local.get $end))
           (br $round)))
       (if (i32.ge_u (local.get $e) (i32.const ELSEWHERE))
@@ -1050,15 +1073,17 @@
       (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
       ;; at least 12 bits are left, enough to look up the next code
       (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
-      ;; Copy 32 bytes at a time. The last store may run up to 31 bytes past
+      ;; Copy 64 bytes at a time. The last store may run up to 62 bytes past
       ;; $end; FASTOUT leaves room for that.
       (if (i32.ge_u (local.tee $d (i32.sub (i32.sub (local.get $wp) (local.get $src)) (i32.const PLACE))) (i32.const 16))
         (then
           (loop $chunk
             (v128.store align=1 (local.get $wp) (v128.load offset=PLACE align=1 (local.get $src)))
             (v128.store offset=16 align=1 (local.get $wp) (v128.load offset=PLACE+16 align=1 (local.get $src)))
-            (local.set $src (i32.add (local.get $src) (i32.const 32)))
-            (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 32))) (local.get $end)))))
+            (v128.store offset=32 align=1 (local.get $wp) (v128.load offset=PLACE+32 align=1 (local.get $src)))
+            (v128.store offset=48 align=1 (local.get $wp) (v128.load offset=PLACE+48 align=1 (local.get $src)))
+            (local.set $src (i32.add (local.get $src) (i32.const 64)))
+            (br_if $chunk (i32.lt_u (local.tee $wp (i32.add (local.get $wp) (i32.const 64))) (local.get $end)))))
         (else
           ;; The match overlaps its own output, so it repeats its first $d
           ;; bytes. Spread them over 16 bytes with PERM and advance by a
@@ -1452,6 +1477,11 @@
             (if (local.get $rc) (then (local.set $st (i32.const ST_ENDBLK))))
             (br $run)))
 
+          ;; If $fast has no room because this is the end of memory, not of the budget, the
+          ;; rest is for the next step: that slides first, $wp is far enough for it, and is fast again.
+          (local.set $rc (i32.const MORE))
+          (br_if $out (i32.gt_u (local.get $wp) (i32.const WLIMIT-FASTOUT)))
+
           ;; careful path: one symbol, or a match, using only bits that are really there
           (local.set $e (call $decode (i32.const LTAB) (local.get $e) (local.get $bc)))
           (if (i32.eqz (local.get $e)) (then (local.set $need (i32.add (local.get $bc) (i32.const 1))) (br $run)))
@@ -1473,6 +1503,7 @@
               (local.set $drop (local.get $n))
               (br $run)))
           (global.set $left (i32.shr_u (local.get $e) (i32.const 24)))
+          (if (i32.eq (global.get $left) (i32.const 227)) (then (global.set $left (i32.const 258))))
           (br $far))
 
           ;; ---- $dist: the distance that follows a length ----

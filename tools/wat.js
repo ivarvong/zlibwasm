@@ -183,6 +183,7 @@ plain(124, 'i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u', [0xfd]
 plain(127, 'i32x4.extadd_pairwise_i16x8_u', [0xfd]);
 plain(137, 'i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u', [0xfd]);
 plain(142, 'i16x8.add', [0xfd]);
+plain(149, 'i16x8.mul', [0xfd]);
 plain(171, 'i32x4.shl - - i32x4.add', [0xfd]);
 plain(186, 'i32x4.dot_i16x8_s', [0xfd]);
 

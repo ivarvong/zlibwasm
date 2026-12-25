@@ -33,8 +33,8 @@ function reachBack(used) {
     const plain = r.bytes(made);
     refused(reaching(plain, made + beyond, 1, more), plain, `${made + beyond} back from ${made}`);
   }
-  // 257 and 273 stand for 3 and 35 bytes and share an entry with their distance, 285 does not
-  for (const symbol of [257, 273, 285]) for (let made = 300; made < 316; made++) {
+  // 257, 273 and 285 stand for 3, 35 and 258 bytes and share an entry with their distance, 284 does not
+  for (const symbol of [257, 273, 284, 285]) for (let made = 300; made < 316; made++) {
     const sound = reachingJoined(made, made, symbol), { output } = reference(sound, 'raw');
     assert(output);
     for (const budget of [65536, 1]) assert.deepEqual(inflate(sound, budget), ['done', output.toString('hex')], `all ${made} back`);

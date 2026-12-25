@@ -2,7 +2,7 @@
 
 zlibwasm decompresses zlib, gzip and raw deflate data in JavaScript, including when it sits inside something else, like a git pack, a PDF or your own log format. It tells you exactly where each compressed stream ends and hands back the bytes after it. The built-in `DecompressionStream` never gives you those bytes: it reports an error or drops them.
 
-It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.8 to 2.5 times as fast](#speed) as Node's own zlib, in 8,788 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
+It's made for data you don't trust. Each inflater uses a fixed 192 KiB and stops at the output limit you set, and its streams let your event loop run while a decompression bomb goes off. On code, JSON and text it's [1.8 to 2.5 times as fast](#speed) as Node's own zlib, in 9,075 bytes of hand-written WebAssembly with no dependencies. If you're on Node with whole buffers, `node:zlib` is usually enough.
 
 In detail:
 

@@ -95,7 +95,7 @@ test('every instruction has the opcode and the natural alignment the specificati
     i64.and 83 i64.or 84 i64.xor 85 i64.shl 86 i64.shr_s 87 i64.shr_u 88 i64.rotl 89 i64.rotr 8a
     i32.wrap_i64 a7 i64.extend_i32_s ac i64.extend_i32_u ad f64.convert_i64_u ba i64.trunc_sat_f64_u fc07
     i8x16.swizzle fd0e i8x16.splat fd0f v128.and fd4e v128.or fd50 v128.xor fd51 i16x8.extadd_pairwise_i8x16_s fd7c i16x8.extadd_pairwise_i8x16_u fd7d
-    i32x4.extadd_pairwise_i16x8_u fd7f i16x8.extend_low_i8x16_u fd8901 i16x8.extend_high_i8x16_u fd8a01 i16x8.add fd8e01 i32x4.add fdae01 i32x4.dot_i16x8_s fdba01`.split(/\s+/);
+    i32x4.extadd_pairwise_i16x8_u fd7f i16x8.extend_low_i8x16_u fd8901 i16x8.extend_high_i8x16_u fd8a01 i16x8.add fd8e01 i16x8.mul fd9501 i32x4.add fdae01 i32x4.dot_i16x8_s fdba01`.split(/\s+/);
   for (let i = 0; i < listed.length; i += 2) assert.equal(body(`(${listed[i]})`), `${listed[i + 1]}${/load|\.store/.test(listed[i]) ? '00' : ''}0b`, listed[i]); // no offset
   assert.throws(() => body('(-)'), /unknown instruction -/);
 });
@@ -141,7 +141,7 @@ test('every instruction the table knows passes the engine\'s validation', () => 
     ${'i32.load i32.load8_s i32.load8_u i32.load16_s i32.load16_u i64.load i64.load8_u i64.load16_u i64.load32_u v128.load'.split(' ').map((op) => `(drop (${op} (local.get $i)))`).join('\n')}
     ${'i32.store i32.store8 i32.store16'.split(' ').map((op) => `(${op} (local.get $i) (local.get $i))`).join('\n')} (i64.store (local.get $i) (local.get $j)) (v128.store (local.get $i) (local.get $v))
     ${'i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_u'.split(' ').map((op) => `(drop (${op} (local.get $v)))`).join('\n')}
-    ${'i8x16.swizzle v128.and v128.or v128.xor i16x8.add i32x4.add i32x4.dot_i16x8_s'.split(' ').map((op) => `(drop (${op} (local.get $v) (local.get $v)))`).join('\n')}
+    ${'i8x16.swizzle v128.and v128.or v128.xor i16x8.add i16x8.mul i32x4.add i32x4.dot_i16x8_s'.split(' ').map((op) => `(drop (${op} (local.get $v) (local.get $v)))`).join('\n')}
     (drop (i8x16.splat (local.get $i)))
     (drop (f64.convert_i64_u (i64.extend_i32_s (i32.wrap_i64 (i64.extend_i32_u (local.get $i))))))
     (drop (memory.grow (i32.const 0))) (nop)

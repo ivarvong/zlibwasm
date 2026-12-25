@@ -24,7 +24,7 @@ const AFTER_FC = table([4, 'i64.trunc_sat_f32_s i64.trunc_sat_f32_u i64.trunc_sa
 const AFTER_FD = table([0, 'v128.load'], [11, 'v128.store v128.const i8x16.shuffle i8x16.swizzle i8x16.splat i16x8.splat i32x4.splat i64x2.splat'], [27, 'i32x4.extract_lane i32x4.replace_lane'], [55, 'i32x4.eq i32x4.ne i32x4.lt_s i32x4.lt_u i32x4.gt_s i32x4.gt_u i32x4.le_s i32x4.le_u i32x4.ge_s i32x4.ge_u'],
   [77, 'v128.not v128.and v128.andnot v128.or v128.xor v128.bitselect v128.any_true'],
   [124, 'i16x8.extadd_pairwise_i8x16_s i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_s i32x4.extadd_pairwise_i16x8_u'],
-  [135, 'i16x8.extend_low_i8x16_s i16x8.extend_high_i8x16_s i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.shl i16x8.shr_s i16x8.shr_u i16x8.add'], [171, 'i32x4.shl i32x4.shr_s i32x4.shr_u i32x4.add'], [186, 'i32x4.dot_i16x8_s']);
+  [135, 'i16x8.extend_low_i8x16_s i16x8.extend_high_i8x16_s i16x8.extend_low_i8x16_u i16x8.extend_high_i8x16_u i16x8.shl i16x8.shr_s i16x8.shr_u i16x8.add'], [171, 'i32x4.shl i32x4.shr_s i32x4.shr_u i32x4.add'], [149, 'i16x8.mul'], [186, 'i32x4.dot_i16x8_s']);
 const TYPES = new Map([[0x7f, 'i32'], [0x7e, 'i64'], [0x7d, 'f32'], [0x7c, 'f64'], [0x7b, 'v128']]);
 const KINDS = ['func', 'table', 'memory', 'global'];
 

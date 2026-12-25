@@ -88,7 +88,8 @@ export function reaching(plain, distance, matches = 1, more = 0) {
 /** The same with a code of the block's own, and so much of it that lengths and distances share entries: `made` literals, one match, 2500 more. */
 export function reachingJoined(made, distance, symbol) {
   const bits = new Bits(), lengths = Array(286).fill(0), [far, base, extra] = DISTANCES.map((d, i) => [i, ...d]).findLast(([, from]) => from <= distance);
-  for (const used of [97, 98, 99, 100, 256, 257, 273, 285]) lengths[used] = 3;
+  for (const used of [97, 98, 99, 100, 256, 257, 273]) lengths[used] = 3;
+  lengths[284] = lengths[285] = 4;
   const [literal, back] = dynamicHeader(bits, 1, lengths, Array.from({ length: 30 }, (_, i) => (i < 2 ? 4 : 5)));
   const some = (n, step) => { for (let i = 0; i < n; i++) bits.code(literal[97 + ((i * step) >> 3) % 4]); };
   some(made, 5);
