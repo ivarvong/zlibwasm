@@ -1073,7 +1073,7 @@
       (local.set $bc (i32.sub (local.get $bc) (local.get $n)))
       ;; at least 12 bits are left, enough to look up the next code
       (local.set $e (i32.load offset=LTAB (local.tee $at (i32.and (i32.wrap_i64 (local.get $bb)) (local.get $mask)))))
-      ;; Copy 64 bytes at a time. The last store may run up to 62 bytes past
+      ;; Copy 64 bytes at a time. The last store may run up to 63 bytes past
       ;; $end; FASTOUT leaves room for that.
       (if (i32.ge_u (local.tee $d (i32.sub (i32.sub (local.get $wp) (local.get $src)) (i32.const PLACE))) (i32.const 16))
         (then
