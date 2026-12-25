@@ -175,7 +175,7 @@ export const EQUIVALENT = {
     [/^multiply$/, /^>>$/, /return product/, 'it is made unsigned at the end'],
   ],
   entry: [
-    [/^(lane|serve|ask)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
+    [/^(|serve|ask)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
     [/^ask$/, /^[+-]1$/, /postMessage\(0\)/, 'nobody reads the message'],
   ],
   workerd: [
