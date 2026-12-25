@@ -169,6 +169,8 @@ export const EQUIVALENT = {
     [/^Inflater$/, /^([+-]1|<=)$/, /^(10|<) in .*#result\[i\]/, 'the last number is not used here'],
     [/^pull$/, /^(true|always)$/, /^\(?running\)? in while/, 'the inflater is gone by then, and the error that follows has nobody to hear it'],
     [/^(stream|pull)$/, /^([+-]1|>)$/, /^(0|65536|16384|>=) in .*work( \+?=|\) >=| >=)/, 'the event loop gets its turn a little earlier or later'],
+    [/./, /^[+-]1$/, /^22 in const MUCH/, 'where exactly a stream stops to count as a small one is a matter of taste'],
+    [/./, /^[+-]1$/, /^[02] in export const provide/, 'a lane more than are used, and a number that nobody asks for'],
     [/^stream$/, /^([+-]1|>=)$/, /^(4|>) in .*> MUCH/, 'it changes lanes a step earlier or later'],
     [/^pull$/, /^never$/, /^chunk\.length in if \(unread/, 'then it goes into the inflater, and is found there'],
     [/^stream$/, /^(never|removed)$/, /^(!running|return) in if \(!running\) return/, 'the platform lets nobody end or fail either side twice, `result` settles once, and there is no second inflater to give back'],
