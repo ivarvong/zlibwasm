@@ -255,6 +255,22 @@ test('the longest match there can be, 48 bits, at every bit offset', () => {
   expect('ok', bits.code(literal[256]).done());
 });
 
+test('after the longest distance all 12 bits that look up the next code are there', () => {
+  // Most tokens are a length with a long code, the longest distance, and two literals that fill the index of a wide table. What comes before the length sets how many bits are left.
+  const lit = Array(286).fill(0), dist = Array(30).fill(0), noise = r.bytes(40000);
+  lit.fill(10, 0, 128); // an eighth of the code
+  lit.splice(200, 16, 2, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0);
+  lit[256] = lit[257] = 15;
+  for (let i = 0; i < 14; i++) dist[i] = i + 1;
+  dist[28] = dist[29] = 15;
+  const bits = stored(new Bits(), 0, noise), [literal, distance] = dynamicHeader(bits, 1, lit, dist);
+  for (let i = 0; i < 6000; i++) {
+    for (let n = r(3); n; n--) bits.code(literal[200 + r(10)]);
+    bits.code(literal[257]).code(distance[28 + r(2)]).put(r(8000), 13).code(literal[200 + r(2)]).code(literal[r(128)]);
+  }
+  expect('ok', bits.code(literal[256]).done());
+});
+
 test('the most one round of the fast loop can write: three matches of 32 bytes and one of 258', () => {
   const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), c = constants(source), group = 3 * 32 + 258;
   const lit = Array(286).fill(0), dist = Array(10).fill(0);
