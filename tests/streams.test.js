@@ -557,6 +557,7 @@ test('what is no chunk spoils a stream, but not one that is over, and whoever gi
     (end === 'cancel' ? reader.cancel(reason) : writer.abort(reason)).catch(() => {});
     const all = [await writing, await hear(result), await hear(writer.closed)];
     assert(all.every((error) => error === all[0]), `${end} after ${wait} microtasks: ${all}`);
+    if (!wait) assert.equal(all[0], reason, 'it failed on the stack of whoever wrote, which may be nearly used up');
   }
 });
 
@@ -566,16 +567,18 @@ test('what is no chunk spoils a stream, but not one that is over, and whoever gi
  */
 function inBrowser(run, { timers = true, lost = 0, channel = true, document } = {}) {
   const { setImmediate } = globalThis, messages = [], due = [];
-  let open = 0;
+  const sound = channel && !lost;
+  let open = 0, came = 0, fired = 0;
   class MessageChannel { constructor() { assert.equal(open++, 0, 'two messages on their way'); } port1 = { onmessage() {}, close() { open--; } }; port2 = { postMessage: () => { if (lost-- <= 0) messages.push(() => this.port1.onmessage()); } }; }
   return having({ setImmediate: undefined, setTimeout: (fn) => { assert(!due.includes(fn), 'two timers of the same kind'); due.push(fn); }, MessageChannel: channel ? MessageChannel : undefined, document }, () => clocked(0, async () => {
     let over = false;
     const running = run().finally(() => { over = true; });
     for (let idle = 0; ; idle++) {
       await new Promise((resolve) => setImmediate(resolve)); // all that can happen without a task
+      if (sound) assert(fired <= 2 + came / 8, `${fired} turns with a timer, which may be slow, and ${came} with a message`);
       if (over) { for (const fn of due.splice(0)) fn(); return running; }
       const message = messages.shift();
-      if (message) idle = 0; else if (idle > 1000) throw new Error('it waits, and nothing comes');
+      if (message) { idle = 0; came++; } else if (timers && due.length) fired++; else if (idle > 1000) throw new Error('it waits, and nothing comes');
       (message ?? (timers ? due.shift() : undefined))?.();
     }
   }));

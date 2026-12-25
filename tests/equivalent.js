@@ -177,15 +177,16 @@ export const EQUIVALENT = {
   ],
   entry: [
     [/^(|serve|ask)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
+    [/^tick$/, /^[+-]1$/, /^0 in turns = 0/, 'the same'],
     [/^ask$/, /^[+-]1$/, /postMessage\(0\)/, 'nobody reads the message'],
-    [/^serve$/, /^[+-]1$/, /^0 in let timer = false, turns = 0/, 'a message more or less before the first timer'],
+    [/^serve$/, /^[+-]1$/, /^(0 in let timer = false, turns = 0|16 in const PATIENCE)/, 'a message more or less before a timer'],
   ],
   workerd: [
     [/^$/, /^[+-]1$/, /^0 in let turns = 0.* #[12]$/, 'only differences of these are looked at'],
     [/^$/, /^\+1$/, /^0 in let turns = 0.* #3$/, 'whole numbers are taken off again'],
     [/^$/, /^-1$/, /^65536 in const STEPS/, 'a matter of a few bytes'],
-    [/^wait$/, /^[+-]1$/, /^0 in let sharing = 0, more = 0; #2/, 'set ahead of any use'],
-    [/^wait$/, /^\+1$/, /^(0\.618034 in spread|0 in provide)/, 'whole numbers are taken off again; and a share of one byte is none'],
+    [/^$/, /^[+-]1$/, /^0 in let sharing = 0, more = 0; #2/, 'set ahead of any use'],
+    [/^$/, /^\+1$/, /^(0\.618034 in spread|0 in free\(\))/, 'whole numbers are taken off again; and a share of one byte is none'],
   ],
   asm: [
     [/./, /^\|\|$/, /^\?\? in (?!.*pages\[1\])/, 'the left side is an object, a string or undefined, and never empty where that would matter'],
