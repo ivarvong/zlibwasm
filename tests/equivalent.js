@@ -158,6 +158,7 @@ export const EQUIVALENT = {
     [/^collect$/, /^always$/, /^1 in .*next \|\| 1/, 'true counts as 1'],
     [/^collect$/, /^always$/, /^blocks\.length === 1 in .*!next\) return block/, 'if no block was needed besides the one for the expected size, there is only that'],
     [/^collect$/, /^(never|text)$/, /^(state === 'input' && at === size|state === 'input'|at === size|'input') in if .*state = 'done'/, 'then the output goes through a block, which only takes longer'],
+    [/^collect$/, /^(>=|\+1)$/, /^(> in .*(DEFAULT_LIMIT \/ 2|KEPT)|2 in .*DEFAULT_LIMIT \/ 2)/, 'blocks go a little sooner, or are cut to the length that they have'],
     [/^gzipFile$/, /^<=$/, /while \(padding/, 'behind the last byte is undefined, which is not 0 either'],
     [/^gzipFile$/, /^always/, /^padding < unread\.length in/, 'the same'],
     [/^Inflater$/, /^never/, /^n === length/, '`subarray` shows the same bytes, it only takes longer'],
