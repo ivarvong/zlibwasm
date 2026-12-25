@@ -14,11 +14,12 @@ const typed = Object.getPrototypeOf(Uint8Array.prototype), full = () => new Rang
  * New memory is full of 0xee, and `soil` fills what is kept with 0xdd.
  */
 async function world() {
-  const it = { count: 0, fails: -1, where: '', armed: false, after: false, kept: /** @type {any} */ (undefined) };
+  const it = { count: 0, fails: -1, where: '', armed: false, after: false, done: /** @type {string[]} */ ([]), kept: /** @type {any} */ (undefined) };
   /** @param {string} what @param {() => any} run */
   const at = (what, run) => {
     if (!it.armed) return run();
     const fails = it.count++ === it.fails;
+    it.done[it.count - 1] = what; // `push` is watched too
     if (fails) it.where = what;
     if (fails && !it.after) throw full();
     const result = run();
@@ -42,6 +43,7 @@ async function world() {
   });
   const arm = () => {
     it.count = 0;
+    it.done = [];
     Object.assign(given, replaced);
     Buffer.allocUnsafeSlow = (size) => at('allocUnsafeSlow', () => Buffer.from(new ArrayBuffer(size)).fill(0xee));
     owners.forEach(([owner, key], i) => { const real = own[i]?.value; Object.defineProperty(owner, key, { ...own[i], value(/** @type {any[]} */ ...args) { return at(key, () => Reflect.apply(real, this, args)); } }); });
@@ -124,10 +126,10 @@ for (const [size, parts] of [[300, 6], [200000, 9]]) for (let part = 0; part < p
   for (const [name, call, wanted] of calls(size, 0x80).filter((_, i) => i % parts === part)) {
     run(call);
     run(call); // now nothing is made that is not made each time
-    const { count } = it, all = Math.min(count, 40);
-    for (const after of [false, true]) for (let i = 0; i < all; i++) {
+    const { count, done } = it, all = Math.min(count, 40), last = [...new Map(done.map((what, i) => [what, i])).values()]; // of each kind
+    for (const after of [false, true]) for (let i = 0; i < all + last.length; i++) {
       // the first ones and the last ones, and some of those between
-      const fails = count === all || i < 24 ? i : i < 34 ? count - 1 - (i - 24) : r(count);
+      const fails = i >= all ? last[i - all] : count === all || i < 24 ? i : i < 34 ? count - 1 - (i - 24) : r(count);
       soil();
       if (r(8) === 0) it.kept = undefined;
       const got = run(call, fails, after), broke = `${name}, broken off ${after ? 'after' : 'at'} ${it.where} (${fails})`;
