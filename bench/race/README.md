@@ -21,7 +21,7 @@ The full tables, for every file and contender, are in [results/](results/).
 ## What could be unfair
 
 - **To Node**: `chunkSize` is 16 KiB by default, and larger chunks are faster. Both are in the tables, for whole buffers and for streams. Node's streams use several threads (the machine has 4 cores), so there is a table with eight streams at once as well. Node's zlib is Chromium's, with SIMD.
-- **To Blood**: `blood/zrace.blood` is a thin wrapper around its `std.compress`. For zlib streams it keeps tables and buffers from call to call, and gives the spare room behind the output that Blood's fastest loop asks for. For .gz files it calls Blood's one-shot function, which takes neither. The lead is larger there probably because of the CRC-32, for which Blood uses tables in WebAssembly and zlibwasm SIMD. The compiler is release 0.0.22 with its default settings; the WebAssembly is built with SIMD. `results/` also has Blood's unreleased code of December 24, commit dcb48ac. Blood compiled to native code is not in these tables.
+- **To Blood**: `blood/zrace.blood` is a thin wrapper around its `std.compress`. For zlib streams it keeps tables and buffers from call to call, and gives the spare room behind the output that Blood's fastest loop asks for. For .gz files it calls Blood's one-shot function, which takes neither. The lead is larger there probably because of the CRC-32, for which Blood uses tables in WebAssembly and zlibwasm SIMD. The compiler is release 0.0.23 with its default settings; the WebAssembly is built with SIMD. `results/` also has Blood's unreleased code of December 25, commit f39907b. Blood compiled to native code is not in these tables.
 - **To libdeflate**: in WebAssembly it takes a 32-bit bit buffer, because pointers have 32 bits there. "libdeflate 64-bit" is a build where we changed that one type. It was not written for WebAssembly, and it has no streaming. Native libdeflate and zlib-ng are in `results/native.txt`: compare them with "into a buffer that is there already", which is what they do.
 - **To everybody else**: one virtual x86 machine. Nothing here was measured on ARM or in a browser.
 
@@ -29,7 +29,7 @@ The full tables, for every file and contender, are in [results/](results/).
 
 Whoever tunes on the files of a benchmark can end up good at those files alone. So 15 others were picked before the last round of tuning, and not looked at until it was over: 9 JSON files of [simdjson-data](https://github.com/simdjson/simdjson-data), and a web page, a list of URLs, two long texts, a protocol buffer and a chess table of [snappy's tests](https://github.com/google/snappy/tree/main/testdata). They are in `results/held-back-node22.txt` and `-node24.txt`, and `--held-back` races them.
 
-`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself.
+`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself. It was made with Blood 0.0.22.
 
 ## Again
 
@@ -54,8 +54,8 @@ sed -i 's/^typedef size_t machine_word_t;/typedef u64 machine_word_t;/' libdefla
 git clone https://github.com/madler/zlib           # 3a4e515
 (cd zlib && clang $wasm -DZ_SOLO -DNO_GZIP -I. ../bench/race/wasm.c inflate.c inftrees.c inffast.c adler32.c crc32.c zutil.c -o ../libs/zlib.wasm)
 
-cp -r bench/race/blood zrace                       # needs Blood 0.0.22, https://github.com/anomalyco/blood
-(cd zrace && blood build zrace -o "../libs/blood 0.0.22.wasm" --emit cdylib --target wasm32-unknown-unknown)
+cp -r bench/race/blood zrace                       # needs Blood 0.0.23, https://github.com/anomalyco/blood
+(cd zrace && blood build zrace -o "../libs/blood 0.0.23.wasm" --emit cdylib --target wasm32-unknown-unknown)
 ```
 
-The Blood module that raced has the SHA-256 `fd42ca17407d5a3b45b77fa6726e6f1a3afb9dbf54d0d2eebc1be97dd5118aad`. `native.c` measures native libdeflate and zlib-ng on the streams that `race.js --save=DIR` writes; its first lines say how.
+The Blood module that raced has the SHA-256 `6bd9f1c9ae382d96e9d2880ca20639530ce535b85f696ee7e70f2a40308af98a`. `native.c` measures native libdeflate and zlib-ng on the streams that `race.js --save=DIR` writes; its first lines say how.

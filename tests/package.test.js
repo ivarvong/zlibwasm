@@ -198,7 +198,7 @@ test('the speeds in the README are those in bench/race/results', () => {
   }));
   const whole = results('whole-node24.txt'), streams = results('streams-node24.txt');
   const groups = { 'a whole .gz file': whole['gzip, whole file'], 'size not known': whole['size not known'], 'size known': whole['size known'], 'one web stream': streams['one stream, input in chunks of 64 KiB'] };
-  const names = [["Node's zlib, `chunkSize`", 'node:zlib, 1 MiB chunks'], ['size given', 'node:zlib, size given'], ["Node's zlib", 'node:zlib'], ['Blood', 'blood 0.0.22, in Wasm'], ['pako', 'pako'], ['fflate', 'fflate'], ['libdeflate', 'libdeflate 64-bit, in Wasm'], ['DecompressionStream', 'DecompressionStream'], ['createInflate`, `chunkSize`', 'createInflate, 1 MiB'], ['createInflate', 'createInflate']];
+  const names = [["Node's zlib, `chunkSize`", 'node:zlib, 1 MiB chunks'], ['size given', 'node:zlib, size given'], ["Node's zlib", 'node:zlib'], ['Blood', 'blood 0.0.23, in Wasm'], ['pako', 'pako'], ['fflate', 'fflate'], ['libdeflate', 'libdeflate 64-bit, in Wasm'], ['DecompressionStream', 'DecompressionStream'], ['createInflate`, `chunkSize`', 'createInflate, 1 MiB'], ['createInflate', 'createInflate']];
   let group, rows = 0;
   for (const line of table) {
     const [, first, ...cells] = line.split('|').map((cell) => cell.trim());
@@ -209,7 +209,7 @@ test('the speeds in the README are those in bench/race/results', () => {
   }
   assert(rows >= 12);
   // the picture
-  const zlibFirst = [whole['size not known'], whole['gzip, whole file']], speeds = ['zlibwasm', 'node:zlib', 'blood 0.0.22, in Wasm'].map((who) => zlibFirst.map((of) => of[who].speed));
+  const zlibFirst = [whole['size not known'], whole['gzip, whole file']], speeds = ['zlibwasm', 'node:zlib', 'blood 0.0.23, in Wasm'].map((who) => zlibFirst.map((of) => of[who].speed));
   assert.deepEqual(/zlibwasm (\d+) and (\d+), Node's zlib (\d+) and (\d+), Blood in WebAssembly (\d+) and (\d+)"/.exec(readme).slice(1), speeds.flat());
   for (const mode of ['light', 'dark']) assert.deepEqual([...read(`bench/race/results/speed-${mode}.svg`).matchAll(/font-weight="600">(\d+)</g)].map(([, n]) => n), speeds.flat());
   // "faster than the C zlib inside Node": on every file, with both versions of Node, as both come

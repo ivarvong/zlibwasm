@@ -157,7 +157,7 @@ console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="bench/race/results/speed-dark.svg">
-  <img alt="Decompression speed in MiB of output per second on the Silesia corpus, zlib and gzip: zlibwasm 672 and 757, Node's zlib 360 and 334, Blood in WebAssembly 571 and 480" src="bench/race/results/speed-light.svg" width="600">
+  <img alt="Decompression speed in MiB of output per second on the Silesia corpus, zlib and gzip: zlibwasm 706 and 798, Node's zlib 382 and 351, Blood in WebAssembly 613 and 508" src="bench/race/results/speed-light.svg" width="600">
 </picture>
 
 How many times as fast zlibwasm is, on the 12 files of the Silesia corpus and three JSON files: the geometric mean, and the worst and the best file. Node 24, one x86 machine.
@@ -165,31 +165,31 @@ How many times as fast zlibwasm is, on the 12 files of the Silesia corpus and th
 | | mean | worst | best |
 |---|--:|--:|--:|
 | **a zlib stream, size not known** (`inflateSync`) | | | |
-| Node's zlib | 1.9 | 1.4 | 3.0 |
+| Node's zlib | 1.9 | 1.3 | 3.0 |
 | Node's zlib, `chunkSize` of 1 MiB | 1.6 | 1.2 | 2.5 |
-| Blood's inflate, in WebAssembly | 1.1 | 1.0 | 1.4 |
-| pako | 6.2 | 4.1 | 9.9 |
-| fflate, which verifies no checksum | 6.0 | 4.0 | 9.7 |
+| Blood's inflate, in WebAssembly | 1.1 | 0.9 | 1.4 |
+| pako | 6.3 | 4.1 | 10.3 |
+| fflate, which verifies no checksum | 5.9 | 4.1 | 8.6 |
 | **a zlib stream, size known** (`expectedSize`) | | | |
-| Node's zlib, one buffer of that size | 1.7 | 1.1 | 2.6 |
-| Blood's inflate, in WebAssembly | 1.3 | 1.2 | 1.5 |
+| Node's zlib, one buffer of that size | 1.8 | 1.2 | 2.7 |
+| Blood's inflate, in WebAssembly | 1.3 | 1.1 | 1.5 |
 | libdeflate, compiled to WebAssembly with 64-bit reads | 1.9 | 1.6 | 2.3 |
 | **a whole .gz file** (`gunzipSync`) | | | |
 | Node's zlib | 2.3 | 1.6 | 3.5 |
-| Node's zlib, size given | 2.0 | 1.5 | 2.8 |
-| Blood's inflate, in WebAssembly | 1.6 | 1.5 | 2.0 |
+| Node's zlib, size given | 2.0 | 1.5 | 2.9 |
+| Blood's inflate, in WebAssembly | 1.6 | 1.4 | 2.0 |
 | **one web stream** (`inflateStream`) | | | |
-| `DecompressionStream` | 3.8 | 2.5 | 5.1 |
-| `zlib.createInflate` | 3.2 | 2.2 | 4.3 |
-| `zlib.createInflate`, `chunkSize` of 1 MiB | 1.8 | 0.9 | 2.5 |
+| `DecompressionStream` | 4.1 | 2.6 | 5.2 |
+| `zlib.createInflate` | 3.5 | 2.2 | 5.0 |
+| `zlib.createInflate`, `chunkSize` of 1 MiB | 1.8 | 1.0 | 2.4 |
 
 Where it isn't ahead:
 
 - **Many large streams at once**: Node's streams use several threads. With eight at once on 4 cores they are about level by default, and on average nearly twice as fast with a `chunkSize` of 1 MiB.
-- **Very compressible data**, such as `citm_catalog.json`: Node's zlib is about as fast if you give it one buffer of the right size, or a stream with a `chunkSize` of 1 MiB.
-- **Blood on some zlib streams**: with the size not known the two are level, within a tenth, on 5 of the 15 files, and on Node 22 on 12.
+- **Very compressible data**, such as `citm_catalog.json` and `instruments.json`: Node's zlib can be about as fast if you give it one buffer of the right size, or a stream with a `chunkSize` of 1 MiB.
+- **Blood on some zlib streams**: with the size not known the two are level, within a tenth, on 6 of the 15 files, and on Node 22 on 12.
 - **Stored data**, such as pictures in a .gz file: that is only copying, so there is little to gain.
-- **Native libdeflate**: [libdeflate](https://github.com/ebiggers/libdeflate) called from C, writing into a buffer that is there already, is about level with `Inflater` on most of these files, and up to 2.2 times as fast on the most compressible ones.
+- **Native libdeflate**: [libdeflate](https://github.com/ebiggers/libdeflate) called from C, writing into a buffer that is there already, is about level with `Inflater` on most of these files, and up to 2.1 times as fast on the most compressible ones.
 - **ARM**: not measured yet.
 
 The biggest speedup here, looking up a match's length and distance together, comes from [Blood](https://github.com/anomalyco/blood)'s inflate.
