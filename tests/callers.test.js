@@ -273,6 +273,21 @@ test('a stream that is over keeps no inflater', async () => {
   assert(alive <= 20, `${alive} of ${memories.length} are still there`); // 16 are idle; a few may hang on in registers
 });
 
+test('nor one that has failed the chunk that was being written', async () => {
+  const gc = globalThis.Bun ? () => globalThis.Bun.gc(true) : (v8.setFlagsFromString('--expose-gc'), vm.runInNewContext('gc'));
+  const kept = [], chunks = await Promise.all(Array.from({ length: 30 }, async () => {
+    const stream = inflateStream('zlib'), chunk = new Uint8Array(1000).fill(0xff);
+    kept.push(stream);
+    const writing = stream.writable.getWriter().write(chunk);
+    await assert.rejects(soon(stream.readable.getReader().read()), { code: 'CORRUPT' });
+    await assert.rejects(soon(writing), { code: 'CORRUPT' });
+    return new WeakRef(chunk.buffer);
+  }));
+  for (let i = 0; i < 8; i++) { await turn(); gc(); }
+  const alive = chunks.filter((chunk) => chunk.deref()).length;
+  assert(kept.length === 30 && alive <= 4, `${alive} chunks are still there`);
+});
+
 test('works with what the platform makes of streams', async () => {
   const bad = Buffer.concat([stored.subarray(0, -1), Buffer.from([stored.at(-1) ^ 1])]), body = (data) => new Blob([data]).stream();
   const ways = {

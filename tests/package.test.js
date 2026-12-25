@@ -111,17 +111,23 @@ test('and its streams give the event loop a turn without a timer, where there is
   assert.equal(inWorker(script, before('{ async wait(ms) { waits.push(ms); throw new Error("Disallowed operation called within global scope"); } }')), 'true 0 true 17\ntrue\n');
 });
 
-test('and many that begin at the same time share the first turns too', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+test('and many that begin at the same time share the first turns too, and none waits much longer than the others', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
   const out = inWorker(`
     import zlib from 'node:zlib';
     const data = zlib.deflateSync(Buffer.alloc(2 ** 20)), many = 200;
     let since = 0, most = 0, all = 0;
     const chance = () => { most = Math.max(most, since); since = 0; if (all < many * 2 ** 20) scheduler.wait(0).then(chance); };
     scheduler.wait(0).then(chance);
-    await Promise.all(Array.from({ length: many }, async () => { for await (const { length } of new Blob([data]).stream().pipeThrough(inflateStream('zlib'))) { all += length; since += length; } }));
-    console.log(all / 2 ** 20, most / 2 ** 20);`, 'performance.now = () => 0; globalThis.scheduler = { wait: () => new Promise(setImmediate) };'), [all, most] = out.split(' ').map(Number);
+    await Promise.all(Array.from({ length: many }, () => { const mine = { turns: 0 }; return who.run(mine, async () => { for await (const { length } of new Blob([data]).stream().pipeThrough(inflateStream('zlib'))) { all += length; since += length; mine.turns = 0; } }); }));
+    console.log(all / 2 ** 20, most / 2 ** 20, longest);`, `
+    const { AsyncLocalStorage } = await import('node:async_hooks');
+    globalThis.who = new AsyncLocalStorage();
+    globalThis.longest = 0;
+    performance.now = () => 0;
+    globalThis.scheduler = { wait: () => { const mine = who.getStore(); if (mine) longest = Math.max(longest, ++mine.turns); return new Promise(setImmediate); } };`), [all, most, longest] = out.split(' ').map(Number);
   assert.equal(all, 200);
   assert(most > 0.5 && most < 2.5, `${most} MiB in one turn, of which each stream would do 1`);
+  assert(longest <= 20, `one has waited ${longest} turns for a step, and 200 steps fit into 13`);
 });
 
 test('and one whose turns come late does not wait ever longer', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
