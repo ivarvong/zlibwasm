@@ -109,6 +109,19 @@ test('and its streams give the event loop a turn without a timer, where there is
   assert.equal(inWorker(script, before('{ wait(ms) { waits.push(ms); return new Promise(setImmediate); } }')), 'true 0 true 18\ntrue\n');
 });
 
+test('and many that begin at the same time share the first turns too', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {
+  const out = inWorker(`
+    import zlib from 'node:zlib';
+    const data = zlib.deflateSync(Buffer.alloc(2 ** 20)), many = 200;
+    let since = 0, most = 0, all = 0;
+    const chance = () => { most = Math.max(most, since); since = 0; if (all < many * 2 ** 20) scheduler.wait(0).then(chance); };
+    scheduler.wait(0).then(chance);
+    await Promise.all(Array.from({ length: many }, async () => { for await (const { length } of new Blob([data]).stream().pipeThrough(inflateStream('zlib'))) { all += length; since += length; } }));
+    console.log(all / 2 ** 20, most / 2 ** 20);`, 'performance.now = () => 0; globalThis.scheduler = { wait: () => new Promise(setImmediate) };'), [all, most] = out.split(' ').map(Number);
+  assert.equal(all, 200);
+  assert(most > 0.5 && most < 2.5, `${most} MiB in one turn, of which each stream would do 1`);
+});
+
 test('the examples in the README print what they say', () => {
   const examples = [...read('README.md').matchAll(/^```js\n(.*?)^```$/gms)].map(([, code]) => code);
   assert(examples.length >= 4);
