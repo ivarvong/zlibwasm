@@ -169,6 +169,7 @@ export const EQUIVALENT = {
     [/^Inflater$/, /^([+-]1|<=)$/, /^(10|<) in .*#result\[i\]/, 'the last number is not used here'],
     [/^pull$/, /^(true|always)$/, /^\(?running\)? in while/, 'the inflater is gone by then, and the error that follows has nobody to hear it'],
     [/^(stream|pull)$/, /^([+-]1|>)$/, /^(0|65536|16384|>=) in .*work( \+?=|\) >=| >=)/, 'the event loop gets its turn a little earlier or later'],
+    [/^stream$/, /^([+-]1|>=)$/, /^(4|>) in .*> MUCH/, 'it changes lanes a step earlier or later'],
     [/^pull$/, /^never$/, /^chunk\.length in if \(unread/, 'then it goes into the inflater, and is found there'],
     [/^stream$/, /^never$/, /^!running in if/, 'the platform lets nobody end or fail either side twice, `result` settles once, and there is no second inflater to give back'],
     [/^stream$/, /^always$/, /^state === 'input' in if/, 'then more input goes in as soon as there is room; if its chunk has been detached, that is an error sooner'],
@@ -177,6 +178,7 @@ export const EQUIVALENT = {
   entry: [
     [/^(|serve|ask)$/, /^(>=?|[+-]1)$/, /^(>=?|0) in .*(left > 0|PATIENCE)/, 'a step more or less in a turn, or a message before the timer'],
     [/^ask$/, /^[+-]1$/, /postMessage\(0\)/, 'nobody reads the message'],
+    [/^serve$/, /^[+-]1$/, /^0 in let timer = false, turns = 0/, 'a message more or less before the first timer'],
   ],
   workerd: [
     [/^$/, /^[+-]1$/, /^0 in let turns = 0.* #[12]$/, 'only differences of these are looked at'],

@@ -479,6 +479,16 @@ test('a step that has waited for its turn is taken by whoever calls it, and only
     assert.equal(steps.length, 0, 'a step that nobody asked for');
   }
   await reader.cancel();
+  // and none for a stream that has been given up since: it would take an inflater that nobody gives back
+  const { Instance } = WebAssembly, two = quiet(open('zlib'));
+  two.writer.write(compressed.small).catch(() => {});
+  two.reader.read().catch(() => {});
+  for (; !steps.length;) await turn();
+  await two.reader.cancel();
+  let instances = 0;
+  WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); instances++; } };
+  try { assert.equal(steps.shift()(), 0); } finally { WebAssembly.Instance = Instance; }
+  assert.equal(instances, 0);
 });
 
 test('a stream whose input ends too early gives its inflater back', async () => {
@@ -552,7 +562,8 @@ test('what is no chunk spoils a stream, but not one that is over, and whoever gi
  */
 function inBrowser(run, { timers = true, lost = 0, channel = true, document } = {}) {
   const { setImmediate } = globalThis, messages = [], due = [];
-  class MessageChannel { port1 = { onmessage() {}, close() {} }; port2 = { postMessage: () => { if (lost-- <= 0) messages.push(() => this.port1.onmessage()); } }; }
+  let open = 0;
+  class MessageChannel { constructor() { assert.equal(open++, 0, 'two messages on their way'); } port1 = { onmessage() {}, close() { open--; } }; port2 = { postMessage: () => { if (lost-- <= 0) messages.push(() => this.port1.onmessage()); } }; }
   return having({ setImmediate: undefined, setTimeout: (fn) => { assert(!due.includes(fn), 'two timers of the same kind'); due.push(fn); }, MessageChannel: channel ? MessageChannel : undefined, document }, async () => {
     let over = false;
     const running = run().finally(() => { over = true; });
