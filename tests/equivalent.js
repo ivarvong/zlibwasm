@@ -167,6 +167,7 @@ export const EQUIVALENT = {
     [/^collect$/, /^no-default$/, /^expected = -1 in/, 'undefined is not >= 0 either'],
     [/^collect$/, /^always/, /^expected >= 0 in/, 'there is no array of -1 bytes, and then a block is made as if nobody had asked for one'],
     [/^Inflater$/, /^([+-]1|<=)$/, /^(10|<) in .*#result\[i\]/, 'the last number is not used here'],
+    [/^pull$/, /^(false|removed|never)$/, /^(\(?writing\)?|throw error) in if \(writing\)/, 'only the `pipeline` of Node 24 can tell, and there a test does'],
     [/^pull$/, /^always$/, /^running in if \(running && output/, 'the platform refuses it, and nobody is left to hear of that'],
     [/^pull$/, /^(true|always)$/, /^\(?running\)? in while/, 'the inflater is gone by then, and the error that follows has nobody to hear it'],
     [/^(stream|pull)$/, /^([+-]1|>)$/, /^(0|65536|16384|>=) in .*work( \+?=|\) >=| >=)/, 'the event loop gets its turn a little earlier or later'],
