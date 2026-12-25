@@ -198,6 +198,17 @@ test('gzip headers and trailers', () => {
   for (let back = 1; back <= 8; back++) expect('corrupt', flip(good, good.length - back, 1), 'gzip');
 });
 
+test('no bit of a checksum or a size is left unchecked', () => {
+  const plain = Buffer.from('some text'), deflate = zlib.deflateRawSync(plain), gzip = wrap.gzip(deflate, plain, { headerCrc: true }), zlibbed = zlib.deflateSync(plain);
+  const every = (data, format, from, to) => {
+    for (let bit = from * 8; bit < to * 8; bit++) { const d = Buffer.from(data); d[bit >> 3] ^= 1 << (bit & 7); expect('corrupt', d, format); }
+  };
+  every(gzip, 'gzip', 4, 12); // what the header's CRC is of and nothing else looks at, and that CRC
+  every(gzip, 'gzip', gzip.length - 8, gzip.length);
+  every(zlibbed, 'zlib', zlibbed.length - 4, zlibbed.length);
+  every(stored(new Bits(), 1, plain).done(), 'raw', 1, 5);
+});
+
 test('a stream cut off anywhere is truncated, whatever the format', () => {
   for (let i = 0; i < 24; i++) {
     const format = ['zlib', 'gzip', 'raw'][i % 3], data = compress(r, Buffer.concat([randomPlain(r, 900), r.bytes(30)]), format);
