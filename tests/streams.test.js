@@ -341,6 +341,7 @@ async function having(globals, run) {
     await import(`../lib/index.js?${++copies}`);
   }
 }
+// A stream belongs to the entry that was there when it began, so it has to begin inside of `run`.
 /** Counts the turns that the event loop gets while `run` runs, on a clock that goes on by `ms` whenever somebody looks. */
 async function turnsIn(run, ms = 0) {
   const { setImmediate, performance } = globalThis, own = Object.getOwnPropertyDescriptor(performance, 'now');
@@ -354,7 +355,7 @@ test('the event loop gets a turn for every 2 MiB, and not after each step, or fo
   // a turn is cheap in Node, but not everywhere
   const data = zlib.deflateSync(Buffer.alloc(2 ** 25)); // 586 steps
   for (const [ms, least, most] of [[0, 16, 20], [0.02, 16, 20], [1, 290, 300], [3, 580, 590]]) {
-    const { writer, reader } = quiet(inflateStream('zlib')), turns = await turnsIn(async () => { writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await soon(reader.read())).done); }, ms);
+    const turns = await turnsIn(async () => { const { writer, reader } = quiet(inflateStream('zlib')); writer.write(data).then(() => writer.close()).catch(() => {}); while (!(await soon(reader.read())).done); }, ms);
     assert(turns >= least && turns <= most, `${turns} turns for 32 MiB, at ${ms} ms for each step`);
   }
 });
@@ -443,12 +444,15 @@ test('between two members a file holds no inflater, and it goes on with any', as
 });
 
 test('nor do many small chunks hold it up', async () => {
-  const { writer, reader } = quiet(inflateStream('gzip')), one = Uint8Array.of(1); // a name without end, byte by byte
-  reader.read().catch(() => {});
-  await soon(writer.write(Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0])));
-  const turns = await turnsIn(async () => { for (let i = 0; i < 3000; i++) await writer.write(one); });
+  const one = Uint8Array.of(1); // a name without end, byte by byte
+  const turns = await turnsIn(async () => {
+    const { writer, reader } = quiet(inflateStream('gzip'));
+    reader.read().catch(() => {});
+    await soon(writer.write(Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0])));
+    for (let i = 0; i < 3000; i++) await writer.write(one);
+    await reader.cancel();
+  });
   assert(turns >= 3 && turns <= 6, `${turns} turns for 3000 chunks, which count as 12 MiB`);
-  await reader.cancel();
 });
 
 test('without a clock, the bytes alone say when the event loop has its turn', async () => {
@@ -501,10 +505,13 @@ test('a stream that has had no input yet holds no inflater', async () => {
 });
 
 test('a turn that cannot be had is an error, and not the end of the output', async () => {
-  const broken = new Error('no more turns'), refuse = () => { throw broken; }, { writer, reader, result } = quiet(inflateStream('zlib'));
-  writer.write(zlib.deflateSync(Buffer.alloc(2 ** 24))).catch(() => {});
-  await having({ setImmediate: refuse }, () => assert.rejects((async () => { while (!(await reader.read()).done); })(), broken));
-  await assert.rejects(result, broken);
+  const broken = new Error('no more turns'), refuse = () => { throw broken; };
+  await having({ setImmediate: refuse }, async () => {
+    const { writer, reader, result } = quiet(inflateStream('zlib'));
+    writer.write(zlib.deflateSync(Buffer.alloc(2 ** 24))).catch(() => {});
+    await assert.rejects((async () => { while (!(await reader.read()).done); })(), broken);
+    await assert.rejects(result, broken);
+  });
 });
 
 test('works where a WritableStream has no signal, too', async () => {
@@ -562,10 +569,10 @@ function inBrowser(run, { timers = true, lost = 0, channel = true, document } = 
 test('a timer stops a bomb, or several, where an event loop takes every message before any timer', async () => {
   const { performance } = globalThis, { now } = performance;
   for (const many of [1, 3]) {
-    const pairs = Array.from({ length: many }, () => quiet(gunzipStream()));
-    const sizes = pairs.map(() => 0);
+    const sizes = Array(many).fill(0);
     performance.now = () => 0; // so that only bytes count, and the numbers are always the same
     await inBrowser(async () => {
+      const pairs = sizes.map(() => quiet(gunzipStream()));
       for (const { writer } of pairs) writer.write(bomb).catch(() => {});
       setTimeout(() => { for (const { reader } of pairs) reader.cancel(); });
       await Promise.all(pairs.map(async ({ reader }, i) => { for (let next; !(next = await reader.read()).done;) sizes[i] += next.value.length; }));
