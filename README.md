@@ -1,6 +1,6 @@
 # zlibwasm
 
-zlibwasm is 9 KB of WebAssembly that decompresses zlib [faster than the C zlib inside Node](#speed). It does gzip and raw deflate too, runs in Node, browsers and Cloudflare Workers, and has no dependencies.
+zlibwasm is 13 KB of WebAssembly that decompresses zlib [faster than the C zlib inside Node](#speed). It does gzip and raw deflate too, runs in Node, browsers and Cloudflare Workers, and has no dependencies.
 
 It tells you exactly where a compressed stream ends and hands back the bytes after it, which `DecompressionStream` can't do. Each stream uses a fixed 192 KiB of WebAssembly memory. Output past the limit you set is an error, and streams yield to the event loop as they go.
 
@@ -13,7 +13,7 @@ It tells you exactly where a compressed stream ends and hands back the bytes aft
 - you are on Node with whole buffers, and `node:zlib` is fast enough: it is built in and has decades of use behind it. For zlib and raw deflate it can tell you where a stream ends, too: `zlib.inflateSync(data, { info: true }).engine.bytesWritten`;
 - a server inflates many large bodies at once: `zlib.createGunzip` uses other threads, and this uses yours;
 - you need to compress, or preset dictionaries: neither is here;
-- every kilobyte of a web page counts: minified and gzipped, `inflateSync` alone is 9.7 KB here and 2 KB in [fflate](https://github.com/101arrowz/fflate).
+- every kilobyte of a web page counts: minified and gzipped, `inflateSync` alone is 10.8 KB here and 2 KB in [fflate](https://github.com/101arrowz/fflate).
 
 It is new: the first version is from December 2026.
 
@@ -202,7 +202,7 @@ Tested on Node 22 and 24, Bun 1.4, workerd (the open-source engine of Cloudflare
 
 It needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4 or later) and a little-endian machine, which nearly all are (not IBM Z).
 
-- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. Minified, all of it is 24 KB, or 11.5 KB gzipped. A Content-Security-Policy that restricts scripts needs `'wasm-unsafe-eval'` in its `script-src`; for a worker, that is the policy its own script came with. The module is compiled synchronously; Chrome before 115 (July 2023) allows that for more than 4 KB only in a worker. If there is much to do, use the streams in a worker: on a page, each turn can block for a few milliseconds.
+- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. Minified, all of it is 29 KB, or 12.6 KB gzipped. A Content-Security-Policy that restricts scripts needs `'wasm-unsafe-eval'` in its `script-src`; for a worker, that is the policy its own script came with. The module is compiled synchronously; Chrome before 115 (July 2023) allows that for more than 4 KB only in a worker. If there is much to do, use the streams in a worker: on a page, each turn can block for a few milliseconds.
 - **Cloudflare Workers**: a Worker may not compile WebAssembly while it handles a request, so the package has a second entry that imports the `.wasm` file. Wrangler picks it by itself. Other bundlers need the `workerd` condition and a rule for `.wasm`, in esbuild `--conditions=workerd --loader:.wasm=copy`. It needs no `nodejs_compat`, and for the streams a compatibility date of 2022-11-30 or later.
 
 A stream takes its 192 KiB with its first input and gives them back at its end. Its JavaScript objects are some 15 KB more. So limit how many streams strangers can keep open:
@@ -214,7 +214,7 @@ Two more things to know in a Worker: a stream belongs to the request that made i
 
 ## Check it
 
-`src/inflate.wat` is the whole decoder, 1,600 lines of commented WebAssembly text. `tools/wat.js`, an assembler in 391 lines, turns it into `lib/inflate.wasm` instruction for instruction, and [WABT](https://github.com/WebAssembly/wabt) makes the same bytes. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, why no access leaves its region, where it differs from zlib on purpose, and what the tests do. The main ones:
+`src/inflate.wat` is the whole decoder, 2,010 lines of commented WebAssembly text. `tools/wat.js`, an assembler in 391 lines, turns it into `lib/inflate.wasm` instruction for instruction, and [WABT](https://github.com/WebAssembly/wabt) makes the same bytes. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, why no access leaves its region, where it differs from zlib on purpose, and what the tests do. The main ones:
 
 ```sh
 node build.js --check                                # is lib/ what the source says?

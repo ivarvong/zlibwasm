@@ -201,14 +201,14 @@ function fuelled(text, fuel) {
   return assemble(tree);
 }
 
-/** In a process of its own: the first streams of random.test.js, the corpus, and some checksums. They take 3 million rounds of loops. */
+/** In a process of its own: the first streams of random.test.js, the corpus, and some checksums. They take some 40 million rounds of loops. */
 async function killer() {
   const { Inflater } = await import('../lib/index.js'), { check } = await import('./check.js'), { judge, read: inputs } = await import('./evolve.js'), corpus = inputs(read('tests/corpus.txt')), { randomCase } = await import('./streams.js');
   const noise = random(9).bytes(9000), slow = (data) => { let a = 1, b = 0; for (const byte of data) { a = (a + byte) % 65521; b = (b + a) % 65521; } return b * 65536 + a; };
   const lengths = [0, 1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 599, 600, 601, 900, 2352, 2400, 5503, 5504, 5505, 5568, 8999], sums = lengths.map((n) => [n, zlib.crc32(noise.subarray(0, n)), slow(noise.subarray(0, n))]);
   process.on('message', (text) => {
     try {
-      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(fuelled(text, 2e7))), inflater = new Inflater(exports), r = random(2);
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(fuelled(text, 2e8))), inflater = new Inflater(exports), r = random(2);
       inflater.push(noise);
       for (const [n, crc, adler] of sums) if (exports.crc32(0, inflater.unread.byteOffset, n) >>> 0 !== crc || exports.adler32(1, inflater.unread.byteOffset, n) >>> 0 !== adler) throw new Error('checksum');
       for (let i = 0; i < 100; i++) check(r, inflater, randomCase(r));

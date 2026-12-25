@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { Inflater, adler32, crc32 } from '../lib/index.js';
+import { InflateError, Inflater, adler32, crc32 } from '../lib/index.js';
 import { constants } from '../tools/wat.js';
 import { boundsChecked } from './bounds.js';
 import { check } from './check.js';
 import { enough } from './enough.js';
+import { read } from './evolve.js';
 import { Bits, dynamicHeader, random } from './streams.js';
 
 const r = random(9), c = constants(fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'));
@@ -41,6 +42,19 @@ test('the codes that need the largest tables decode', () => {
     check(r, shipped, { data, format: 'raw' });
     if (i < 3) check(r, checked, { data, format: 'raw' });
   }
+});
+
+test('a table of the wide kind has no entry for a code that is none, which $fastw and $fastl do not ask about', () => {
+  const { wasm: exports, inflater } = boundsChecked(), entries = new Uint32Array(inflater.memory.buffer, c.LTAB, c.LFIRST);
+  let wide = 0;
+  // the corpus has gaps in codes, fixed blocks behind wide tables, and breaks at every place
+  for (const { data, format } of read(fs.readFileSync(new URL('corpus.txt', import.meta.url), 'utf8'))) for (const budget of [1, 100, 3000]) {
+    inflater.reset();
+    inflater.start(format);
+    inflater.push(data);
+    try { while (inflater.step(budget) === 'more') if (exports.st.value === c.ST_SYMBOL && exports.lmask.value === c.LFIRST - 1) { wide++; assert(entries.every((e) => e < c.INVALID)); } } catch (error) { if (!(error instanceof InflateError)) throw error; }
+  }
+  assert(wide > 20, `${wide}`);
 });
 
 test('two literals in one entry: dense blocks, cut anywhere', () => {

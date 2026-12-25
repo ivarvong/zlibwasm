@@ -23,12 +23,13 @@ const { wasm, rounds } = (() => {
   };
   for (const field of tree[0]) if (field[0] === 'func') visit(field, typeof field[1] === 'string' ? field[1].slice(1) : String(field[1][1]));
   tree[0].push(...parse(names.map((_, i) => `(global $n${i + 1} (export "${i}") (mut i32) (i32.const 0))`).join(' ')));
+  tree[0].push(...parse('(export "long" (global $long))'));
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(assemble(tree)));
   return { wasm: exports, rounds: () => { const sums = {}; names.forEach((name, i) => { sums[name] = (sums[name] ?? 0) + exports[i].value; exports[i].value = 0; }); return sums; } };
 })();
 const inflater = new Inflater(wasm), r = random(12), c = constants(fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'));
 
-/** Inflate all of `data` in whole steps. Returns the size of the output, the number of steps, and a function that says how many rounds the loops of these functions took. */
+/** Inflate all of `data` in whole steps. Returns the size of the output, the number of steps, and a function that says how many rounds the loops of these functions took; $fast stands for all three. */
 function work(data, format, options) {
   inflater.reset();
   inflater.start(format, options);
@@ -36,7 +37,7 @@ function work(data, format, options) {
   let state, steps = 0;
   for (let at = 0; state !== 'done'; steps++) { at += inflater.push(data.subarray(at)); state = inflater.step(); }
   const counts = rounds();
-  return { size: inflater.produced, steps, of: (...names) => Object.entries(counts).reduce((sum, [name, n]) => sum + (!names.length || names.some((some) => `${name} `.startsWith(`${some} `)) ? n : 0), 0) };
+  return { size: inflater.produced, steps, of: (...names) => Object.entries(counts).reduce((sum, [name, n]) => sum + (!names.length || names.some((some) => [name, name.replace(/^fast[wl]/, 'fast')].some((name) => `${name} `.startsWith(`${some} `))) ? n : 0), 0) };
 }
 const { Z_HUFFMAN_ONLY: strategy } = zlib.constants;
 const atMost = (n, most) => assert(n <= most, `${n} rounds, expected at most ${most}`);
@@ -49,11 +50,23 @@ test('literals: four entries a round, of two literals each if the codes are shor
   for (const w of [short, long]) { atMost(w.of('step'), 1e6 / 100); atMost(w.of('build', 'lengths', 'put'), 1e6 / 8); atMost(w.of('join'), 1e6 / 12); atMost(w.steps, 19); }
 });
 
-test('the four entries that a round of $fast takes are the same code', () => {
-  const text = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), fast = text.slice(text.indexOf('(func $fast'), text.indexOf('(br $round))'));
-  const copies = fast.match(/ \(br_if \$rare [^;]*;; I4\n[^;]*?\(local\.set \$e \(local\.get \$next\)\)\n/g);
-  assert.equal(copies?.length, 4);
-  assert.equal(new Set(copies).size, 1);
+test('the four entries that a round takes are the same code, and the three functions differ in nothing but what they are for', () => {
+  const text = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8');
+  const body = (name) => { const at = text.indexOf(`(func $${name} `); return text.slice(text.indexOf('\n', at), text.indexOf('\n\n', at)); };
+  const [fast, fastw, fastl] = ['fast', 'fastw', 'fastl'].map(body);
+  for (const code of [fast, fastw, fastl]) {
+    const copies = code.match(/ \(br_if \$rare [^;]*?(;; I4\n[^;]*?)?\(local\.set \$e \(local\.get \$next\)\)\n/g);
+    assert.equal(copies?.length, 4);
+    assert.equal(new Set(copies).size, 1);
+  }
+  // $fastw: the mask is a constant, no distance is looked at, and every code is one (tests/tables.test.js)
+  const constant = fast.replaceAll('(local.get $mask)', '(i32.const 4*LFIRST-4)').replace('(local $mask i32) ', '').replace(/.*\(local\.set \$mask .*\n/, '');
+  const all = `(local.set $rc (select (i32.const 1) (i32.const E_LCODE) (i32.lt_u (local.get $e) (i32.const INVALID))))`, ends = `(local.set $rc (i32.const 1))   ;; it has no INVALID entries: $join has made it, for a code without a gap`;
+  assert.equal(fastw, constant.replace(all, () => ends).replace(/.*\(br_if \$far .*\n/g, '').replace(/.*\(block \$far\n/, '').replace(/\n.*E_FAR\)\)\)/, ''));
+  // $fastl: its straight path goes up to 64 bytes, and copies as many
+  const copy = (at) => `        (v128.store offset=${at} align=1 (local.get $wp) (v128.load offset=PLACE+${at} align=1 (local.get $src)))\n`;
+  const straight = fastw.indexOf('(br $round))');
+  assert.equal(fastl, fastw.slice(0, straight).replaceAll('32*ONE+0xffffff', '64*ONE+0xffffff').replaceAll(copy(16), copy(16) + copy(32) + copy(48)) + fastw.slice(straight));
 });
 
 test('matches of up to 32 bytes: most take one entry, four a round, and longer ones a round each', () => {
@@ -67,6 +80,28 @@ test('matches of up to 32 bytes: most take one entry, four a round, and longer o
   const phrases = Array.from({ length: 40 }, () => r.bytes(40 + r(100))), long = work(zlib.deflateRawSync(Buffer.concat(Array.from({ length: 20000 }, () => r.pick(phrases)))), 'raw');
   atMost(long.of('fast $round'), 20000 * 1.4);
   atMost(long.of('fast $chunk'), 20000 * 3.6);
+  // Where many are of 35 to 66 bytes, they go four a round as well, in $fastl. Elsewhere it is $fastw as soon as there are 32 KiB.
+  const lines = Array.from({ length: 30 }, () => r.bytes(36 + r(28))), middle = work(zlib.deflateRawSync(Buffer.concat(Array.from({ length: 40000 }, () => r.pick(lines)))), 'raw');
+  atMost(middle.of('fast $round'), 40000 / 2);
+  assert(middle.of('fastl $round') > 0.8 * middle.of('fast $round') && w.of('fastw $round') > 0.8 * w.of('fast $round') && w.of('fastl') === 0);
+});
+
+test('the loop for longer matches is for blocks where more than one symbol in 64 is a length of 35 to 66 bytes, by their codes', () => {
+  /** a block whose code gives these symbols these lengths, and 256 and some literals the rest */
+  const chosen = (given) => {
+    const lit = Object.assign(Array(286).fill(0), given), rest = [...Array(20).keys()];
+    let left = 4096 - Object.values(given).reduce((sum, n) => sum + (4096 >> n), 0);
+    for (let n = 1; left; n++) if (left >= 4096 >> n) { lit[rest.pop()] = n; left -= 4096 >> n; }
+    // the longest code ends the block: split it in two, for 256 and the literal it was
+    const last = lit.findLastIndex((n, s) => s < 256 && n === Math.max(...lit.slice(0, 256)));
+    lit[256] = ++lit[last];
+    const bits = new Bits(), [literal] = dynamicHeader(bits, 1, lit, [1]), literals = lit.flatMap((n, s) => (n && s < 256 ? [s] : []));
+    for (let i = 0; i < 300; i++) bits.code(literal[r.pick(literals)]);
+    work(bits.code(literal[256]).put(0, 8 * 2100).done(), 'raw');
+    return long.value;
+  };
+  const { long } = wasm;
+  assert.deepEqual([{ 273: 6 }, { 274: 5 }, { 275: 6, 276: 10 }, { 276: 7 }, { 272: 3, 277: 3 }, { 273: 7, 274: 8, 275: 8, 276: 10 }].map(chosen), [0, 1, 1, 0, 0, 1]);
 });
 
 test('matches: 64 bytes a round, or 9 to 16 if the distance is shorter than 16', () => {

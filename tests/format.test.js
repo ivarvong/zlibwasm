@@ -271,27 +271,27 @@ test('after the longest distance all 12 bits that look up the next code are ther
   expect('ok', bits.code(literal[256]).done());
 });
 
-test('the most one round of the fast loop can write: three matches of 32 bytes and one of 258', () => {
-  const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), c = constants(source), group = 3 * 32 + 258;
+test('the most one round of the fast loop can write: three matches of 64 bytes and one of 258', () => {
+  const source = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), c = constants(source), group = 3 * 64 + 258;
   const lit = Array(286).fill(0), dist = Array(10).fill(0);
   lit[256] = 1;
-  lit[272] = lit[285] = 2;
+  lit[276] = lit[285] = 2;
   dist[8] = dist[9] = 1;
   const rounds = (bits, times) => {
     const [literal, distance] = dynamicHeader(bits, 1, lit, dist), back = () => bits.code(distance[8 + r(2)]).put(r(8), 3);
     for (let k = 0; k < times; k++) {
-      for (let i = 0; i < 3; i++) { bits.code(literal[272]).put(1, 2); back(); }
+      for (let i = 0; i < 3; i++) { bits.code(literal[276]).put(5, 3); back(); }
       bits.code(literal[285]);
       back();
     }
-    return bits.code(literal[256]).align().raw(Buffer.alloc(600)).done(); // with that much input the matches get entries of their own at once
+    return bits.code(literal[256]).align().raw(Buffer.alloc(2100)).done(); // with that much input the matches get entries of their own at once, in the wider table
   };
   // up to the end of memory, from each place where the loop can find itself before it
   const near = c.WHIST + c.OUTCAP - c.FASTOUT - 5 * group, plain = r.bytes(near + group);
   const streams = Array.from({ length: group }, (_, pad) => rounds(stored(stored(new Bits(), 0, plain.subarray(0, 60000)), 0, plain.subarray(60000, near + pad)), 9));
   streams.forEach((data, pad) => { if (pad % 9) assert.equal(run(inflater, data, 'raw').kind, 'done'); else check(r, inflater, { data, format: 'raw' }); });
   // one of them needs all the room that is left for it
-  const tight = new Inflater(new WebAssembly.Instance(new WebAssembly.Module(assemble(parse(expand(source.replace(/(@const FASTOUT +)420/, '$1415')))))).exports);
+  const tight = new Inflater(new WebAssembly.Instance(new WebAssembly.Module(assemble(parse(expand(source.replace(/(@const FASTOUT +)516/, '$1511')))))).exports);
   assert.throws(() => { for (const data of streams) run(tight, data, 'raw'); }, WebAssembly.RuntimeError);
   // and up to the budget, which `run` watches
   const data = rounds(stored(new Bits(), 0, plain.subarray(0, 32)), 150);

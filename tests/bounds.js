@@ -19,9 +19,12 @@ const DBASE = [c.DBASE, 256], LBASE = [c.LBASE, 256], NEAR = [c.NEAR, 17], DSORT
 const SLOTS = [c.DBASE, 255 + 8]; // what a literal's second byte can point to, instead of a distance symbol
 const CLENS = [c.CLENS, 32], STEP = [c.STEP, 16], CRC = [c.CRC, 8192], PERM = [c.PERM, 256], SORTED = [c.SORTED, 576], FOLD = [c.FOLD, c.FHIST + c.FCHUNK];
 const CODES = [c.CODES, 4 << 7], LTAB = [c.LTAB, 4 * 4388], DTAB = [c.DTAB, 4 * 402], FLTAB = [c.FLTAB, 4 << 9], FDTAB = [c.FDTAB, 4 << 8], TABLES = [CODES, LTAB, DTAB, FLTAB, FDTAB];
-const FIRST = [c.LTAB, 4 * c.LFIRST], LITERALS = [c.LTAB, 4 * c.LFIRST + 32]; // $fast takes 32 bytes from there, of which one or two count
+const FIRST = [c.LTAB, 4 * c.LFIRST], LITERALS = [c.LTAB, 4 * c.LFIRST + 32], LITERALSL = [c.LTAB, 4 * c.LFIRST + 64]; // $fast takes 32 bytes from there and $fastl 64, of which one or two count
 const LENS = [c.LENS, 316 + 15]; // the last run may store 15 bytes too many
 const IN = [c.IN, c.IN_SIZE], WB = [c.WB, c.WLIMIT - c.WB];
+
+/** $fastw and $fastl may do what $fast may, unless they have a line of their own. */
+const find = (of, name) => of[name] ?? of[name.replace(/^fast[wl] /, 'fast ')];
 
 /** Written when the instance is made, and never again. */
 export const CONSTANT = [ORDER, CSYM, LSYM, DSYM, DBASE, LBASE, NEAR, CRC, PERM, STEP, FLTAB, FDTAB];
@@ -61,6 +64,7 @@ const POLICY = {
   'fast i32.store8': [[], [WB]],
   'fast v128.load': [[WB, LITERALS, PERM], []], // from the output or the table, not the input
   'fast v128.store': [[], [WB]],
+  'fastl v128.load': [[WB, LITERALSL, PERM], []],
   'step i64.load': [[IN], []],
   'step i64.load8_u': [[IN], []],
   'step i32.load8_u': [[WB, ORDER, LENS], []],
@@ -109,7 +113,7 @@ export function boundsChecked(policy = POLICY, wat = source) {
 
   const stats = { checked: 0 }, written = new Uint8Array(c.WLIMIT).fill(1);
   let memory, exports;
-  const rules = places.map((name) => policy[name] ?? policy[name.split(' ')[0]] ?? [[], []]), needs = places.map((name) => NEEDS[name] ?? Infinity);
+  const rules = places.map((name) => find(policy, name) ?? policy[name.split(' ')[0]] ?? [[], []]), needs = places.map((name) => find(NEEDS, name) ?? Infinity);
   const allow = (at, size, which, write) => {
     stats.checked++;
     if (size === 0) return;

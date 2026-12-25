@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { crc32 } from 'node:zlib';
+import zlib, { crc32 } from 'node:zlib';
 import { Inflater } from '../lib/index.js';
 import { check, run } from './check.js';
 import { bucket, constant, mostWork, probed, probes } from './probes.js';
@@ -94,12 +94,13 @@ export function judge(input, inflater, shipped, r) {
 
 // ---- a file of inputs -----------------------------------------------------------------
 
-/** One line each: format, "crc" or "-", limit, cuts as push/budget, and the stream in base64. */
-export const write = (inputs) => inputs.map(({ format, crc, limit, cuts, data }) => `${format} ${crc ? 'crc' : '-'} ${limit} ${cuts.map((cut) => cut.join('/')).join()} ${data.toString('base64')}\n`).join('');
+/** One line each: format, "crc" or "-", limit, cuts as push/budget, and the stream in base64, with *n for n zeros at its end if they are many. */
+export const write = (inputs) => inputs.map(({ format, crc, limit, cuts, data }) => `${format} ${crc ? 'crc' : '-'} ${limit} ${cuts.map((cut) => cut.join('/')).join()} ${packed(data)}\n`).join('');
+const packed = (data) => { let n = data.length; while (n && data[n - 1] === 0) n--; return data.length - n < 100 ? data.toString('base64') : `${data.toString('base64', 0, n)}*${data.length - n}`; };
 /** @returns {Input[]} */
 export const read = (text) => text.split('\n').filter(Boolean).map((line) => {
-  const [format, crc, limit, cuts, data] = line.split(' ');
-  return { format: /** @type {'raw'} */ (format), crc: crc === 'crc', limit: Number(limit), cuts: /** @type {any} */ (cuts.split(',').map((cut) => cut.split('/').map(Number))), data: Buffer.from(data, 'base64') };
+  const [format, crc, limit, cuts, stream] = line.split(' '), [data, zeros = 0] = stream.split('*');
+  return { format: /** @type {'raw'} */ (format), crc: crc === 'crc', limit: Number(limit), cuts: /** @type {any} */ (cuts.split(',').map((cut) => cut.split('/').map(Number))), data: Buffer.concat([Buffer.from(data, 'base64'), Buffer.alloc(Number(zeros))]) };
 });
 
 // ---- mutation ---------------------------------------------------------------------------
@@ -176,13 +177,16 @@ function shuffle(r, a, b) {
   return bits.done();
 }
 
-const SIZES = [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 64, 100, 257, 258, 300, 384, 415, 416, 419, 420, 421, 512, 1024, 1025, 2048, 4096, 8192, 32768, 65535];
+/** 33 KiB of output from a few bytes, and as much input as the wider table asks for: with both, $fastw and $fastl take over from $fast. */
+const FRONT = zlib.deflateRawSync(Buffer.alloc(33 << 10, 'in front of it'), { level: 9, finishFlush: zlib.constants.Z_SYNC_FLUSH }), BEHIND = Buffer.alloc(constant.PLENTY + 50);
+
+const SIZES = [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 64, 100, 257, 258, 300, 384, 511, 512, 515, 516, 517, 1024, 1025, 2048, 4096, 8192, 32768, 65535];
 /** @param {any} r @param {Input} input @param {Input} other @returns {Input} */
 function mutate(r, input, other) {
   let { format, data, cuts, limit, crc } = input;
   for (let n = 1 + r(3); n; n--) {
     const at = r(4) ? r(data.length * 8 + 1) : r(Math.min(data.length * 8, 200) + 1);
-    switch (r(16)) {
+    switch (r(18)) {
       case 0: case 1: if (at < data.length * 8) { data = Buffer.from(data); data[at >> 3] ^= 1 << (at & 7); } break;
       case 2: { const bits = bitsOf(data); bits.splice(at, 0, ...Array.from({ length: 1 + r(12) }, () => r(2))); data = bytesOf(bits); break; }
       case 3: { const bits = bitsOf(data); bits.splice(at, 1 + r(12)); data = bytesOf(bits); break; }
@@ -195,6 +199,8 @@ function mutate(r, input, other) {
       case 11: case 12: cuts = cuts.length > 1 && r(3) === 0 ? cuts.slice(1) : [...cuts.slice(0, 5), [r.pick(SIZES), r.pick(SIZES)]]; break;
       case 13: cuts = [[r(3) ? 0 : r.pick(SIZES), r(3) ? r.pick(SIZES) : r(3000)]]; break;
       case 14: limit = r(2) ? -1 : r.pick(SIZES); break;
+      case 15: data = rewrap(format, Buffer.concat([FRONT, inner({ data, format })]), r); break;
+      case 16: data = Buffer.concat([data, BEHIND]); break;
       default: crc = r(2) === 0;
     }
   }
@@ -203,7 +209,7 @@ function mutate(r, input, other) {
 
 // ---- the search ---------------------------------------------------------------------------
 
-const LARGEST = 3000; // bytes of input: small ones are fast, and can do nearly everything
+const LARGEST = 3000 + BEHIND.length; // bytes of input: small ones are fast, and can do nearly everything
 
 /** @param {Input[]} start */
 export async function evolve({ seed, seconds, start, log = () => {} }) {
