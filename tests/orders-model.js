@@ -110,8 +110,9 @@ export function moves(world, m) {
     if (n.fly === 'close') return;
     const bad = n.fly === 'bad' || n.fly === n.gone;
     if (n.over) n.sink = { rest: bad ? '' : Buffer.from(data).toString('latin1'), busy: false, what: bad ? '!TypeError' : 'ok' }; // the writer's own affair
-    else if (bad) fail(n, 'TypeError');
+    else if (bad) n.refused = true;
   });
+  if (m.refused && m.run) move((n) => fail(n, 'TypeError')); // a microtask later, in which somebody may give the stream up
   if (m.w === 'erroring' && !m.fly) move((n) => {
     n.w = 'errored';
     for (const id of n.q.splice(0)) n.p[id] = `!${n.we}`;

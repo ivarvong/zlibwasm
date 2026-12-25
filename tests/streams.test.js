@@ -389,11 +389,18 @@ for (const [format, open] of /** @type {const} */ ([['zlib', () => inflateStream
     for (let n = i; n >= 0; n--) await turn();
   }
   // Nor one that comes in many small pieces: every piece is a step, but it does not wait for all the bombs before each.
-  let turns = 0, counting = true;
-  (function count() { turns++; if (counting) setImmediate(count); })();
-  assert((await soon(collect(source(zlib.deflateSync(plain.subarray(-300)), 1).pipeThrough(inflateStream('zlib'))))).equals(plain.subarray(-300)));
-  counting = false;
-  assert(turns <= 100, `${turns} turns for 311 pieces`);
+  const { performance } = globalThis, { now } = performance, small = plain.subarray(-300), data = zlib.deflateSync(small);
+  const inPieces = async (size) => {
+    let turns = 0, counting = true;
+    (function count() { turns++; if (counting) setImmediate(count); })();
+    assert((await soon(collect(source(data, size).pipeThrough(inflateStream('zlib'))))).equals(small));
+    counting = false;
+    assert(turns <= 100, `${turns} turns for ${Math.ceil(data.length / size)} pieces`);
+  };
+  let time = 0;
+  await inPieces(1);
+  performance.now = () => time += 1000; // each step takes a second: that is not the fault of a small stream, so it stays where it is
+  try { await inPieces(80); } finally { performance.now = now; }
   for (const { reader } of bombs) reader.cancel();
   await reading;
 });
@@ -503,13 +510,33 @@ test('a turn that cannot be had is an error, and not the end of the output', asy
 test('works where a WritableStream has no signal, too', async () => {
   const { WritableStream } = globalThis, reason = new Error('enough');
   globalThis.WritableStream = class extends WritableStream { constructor(sink) { super({ ...sink, start: (controller) => sink.start({ error: (e) => controller.error(e) }) }); } };
-  let one, two;
-  try { [one, two] = [inflateStream('zlib'), quiet(inflateStream('zlib'))]; } finally { globalThis.WritableStream = WritableStream; }
+  let one, two, three;
+  try { [one, two, three] = [inflateStream('zlib'), quiet(inflateStream('zlib')), quiet(inflateStream('zlib'))]; } finally { globalThis.WritableStream = WritableStream; }
   assert((await soon(collect(source(compressed.zlib, 997).pipeThrough(one)))).equals(plain));
   two.writer.write(compressed.zlib.subarray(0, 9)).catch(() => {});
   two.reader.read().catch(() => {}); // or `abort` would wait for the write, and that for a reader
   await soon(two.writer.abort(reason));
   await assert.rejects(soon(two.result), reason);
+  await assert.rejects(soon(three.writer.write('no chunk')), TypeError);
+  await assert.rejects(soon(three.result), TypeError);
+});
+
+test('what is no chunk spoils a stream, but not one that is over, and whoever gives up in the same moment hears one story', async () => {
+  const over = quiet(inflateStream('zlib', { onTrailing() {} }));
+  over.writer.write(compressed.small).catch(() => {});
+  assert.equal(Buffer.from((await soon(over.reader.read())).value).toString(), 'small');
+  assert((await soon(over.reader.read())).done);
+  await assert.rejects(soon(over.writer.write('no chunk')), TypeError);
+  assert.deepEqual(await over.result, { consumed: compressed.small.length, produced: 5 });
+  for (const end of ['cancel', 'abort']) for (let wait = 0; wait < 6; wait++) {
+    const { writer, reader, result } = quiet(inflateStream('zlib')), reason = new Error('enough'), hear = (promise) => soon(promise).then(() => assert.fail('no error'), (error) => error);
+    await turn();
+    const writing = hear(writer.write('no chunk'));
+    for (let i = 0; i < wait; i++) await null;
+    (end === 'cancel' ? reader.cancel(reason) : writer.abort(reason)).catch(() => {});
+    const all = [await writing, await hear(result), await hear(writer.closed)];
+    assert(all.every((error) => error === all[0]), `${end} after ${wait} microtasks: ${all}`);
+  }
 });
 
 /**
@@ -533,14 +560,16 @@ function inBrowser(run, { timers = true, lost = 0, channel = true, document } = 
 }
 
 test('a timer stops a bomb, or several, where an event loop takes every message before any timer', async () => {
+  const { performance } = globalThis, { now } = performance;
   for (const many of [1, 3]) {
     const pairs = Array.from({ length: many }, () => quiet(gunzipStream()));
     const sizes = pairs.map(() => 0);
+    performance.now = () => 0; // so that only bytes count, and the numbers are always the same
     await inBrowser(async () => {
       for (const { writer } of pairs) writer.write(bomb).catch(() => {});
       setTimeout(() => { for (const { reader } of pairs) reader.cancel(); });
       await Promise.all(pairs.map(async ({ reader }, i) => { for (let next; !(next = await reader.read()).done;) sizes[i] += next.value.length; }));
-    });
+    }).finally(() => { performance.now = now; });
     const all = sizes.reduce((a, b) => a + b);
     assert(all < 40 * 2 ** 20, `${many} at once: ${all / 2 ** 20} MiB before the timer`);
     assert(Math.min(...sizes) > all / many / 2, 'one of them goes first');
@@ -614,7 +643,9 @@ test('nor while it lets the event loop go on', async () => {
 
 test('a write whose bytes have all been delivered has not failed, whenever the stream is given up', async () => {
   const chunk = Buffer.concat([zlib.deflateSync('one'), Buffer.from('two')]);
+  const { performance } = globalThis, { now } = performance;
   let delivered = 0;
+  performance.now = () => 0; // or on a busy machine each of them would wait for a turn, and be given up before
   for (const end of ['cancel', 'abort']) for (let ticks = 0; ticks < 16; ticks++) {
     await collect(source(compressed.small).pipeThrough(inflateStream('zlib'))); // if a turn is due, this one takes it
     const got = [], { writer, reader } = quiet(inflateStream('zlib', { onTrailing: (bytes) => { got.push(...bytes); } })), writing = writer.write(chunk).then(() => 'fine', () => 'failed');
@@ -624,6 +655,7 @@ test('a write whose bytes have all been delivered has not failed, whenever the s
     const how = await soon(writing);
     if (got.length) { delivered++; assert.equal(how, 'fine', `${end} after ${ticks} microtasks`); }
   }
+  performance.now = now;
   assert(delivered > 4 && delivered < 32, `${delivered}`);
 });
 

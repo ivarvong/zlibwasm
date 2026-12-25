@@ -27,6 +27,7 @@ const NODE_ONLY = {
   'a turn that cannot be had is an error, and not the end of the output': 'is about lib/index.js',
   'a timer stops a bomb, or several, where an event loop takes every message before any timer': 'is about lib/index.js',
   'streams do not wait for a timer in every turn, never in a hidden page, and all go on after it': 'is about lib/index.js',
+  'without a clock, the bytes alone say when the event loop has its turn': 'compiles WebAssembly',
   'a stream goes on if a message gets lost, as they do in WebKit when a page is left and comes back': 'is about lib/index.js',
   'blocks are kept for the next call, but not from the garbage collector, and are not needed': 'needs a second copy of the library',
   'a Buffer that is not that of Node gets no special treatment, and there may be none': 'needs a second copy of the library',
