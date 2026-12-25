@@ -17,6 +17,26 @@ const wasm = fs.readFileSync(new URL('lib/inflate.wasm', root)), module = new We
 
 test('lib/inflate.wasm is what src/inflate.wat assembles to', () => { node('build.js', '--check'); });
 
+test('the build refuses what it does not understand, and then writes nothing', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'zlibwasm-build-')), source = path.join(folder, 'src/inflate.wat'), wat = fs.readFileSync(new URL('src/inflate.wat', root), 'latin1');
+  const build = (...args) => spawnSync(process.execPath, [path.join(folder, 'build.js'), ...args], { encoding: 'utf8' });
+  try {
+    for (const name of ['package.json', 'build.js', 'src', 'lib', 'tools']) fs.cpSync(new URL(name, root), path.join(folder, name), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'lib/inflate.wasm'), 'old');
+    for (const args of [['--chek'], ['check'], ['--check', '--wat'], ['--check=1']]) assert.match(build(...args).stderr, /^usage: /, args.join(' '));
+    const table = '(data (i32.const ORDER) "';
+    assert(wat.includes(table));
+    // a byte that is not UTF-8, and data behind the end of the memory
+    for (const [other, message] of /** @type {const} */ ([[`${table}\xe9`, /not valid|Invalid/], [table.replace('ORDER', 'WLIMIT'), /RuntimeError/]])) {
+      fs.writeFileSync(source, wat.replace(table, other), 'latin1');
+      const { status, stderr } = build();
+      assert.notEqual(status, 0, other);
+      assert.match(stderr, message);
+    }
+    assert.equal(fs.readFileSync(path.join(folder, 'lib/inflate.wasm'), 'utf8'), 'old');
+  } finally { fs.rmSync(folder, { recursive: true }); }
+});
+
 test('the module imports nothing and has 192 KiB of memory for good', () => {
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const { memory } = new WebAssembly.Instance(module).exports, c = constants(read('src/inflate.wat'));
