@@ -432,7 +432,7 @@ for (const [format, data, open] of /** @type {const} */ ([['zlib', compressed.sm
 });
 
 test('between two members a file holds no inflater, and it goes on with any', async () => {
-  const { Instance } = WebAssembly, parts = Array.from({ length: 5 }, (_, i) => zlib.gzipSync(`member ${i} `));
+  const { Instance } = WebAssembly, parts = Array.from({ length: 5 }, (_, i) => [Buffer.concat([zlib.gzipSync(`member ${i} `), Buffer.alloc(i)]), Buffer.alloc(3 * i)]).flat(); // with and without padding, which may come later
   let instances = 0;
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); instances++; } };
   try {
