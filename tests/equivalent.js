@@ -5,7 +5,7 @@
 export const EQUIVALENT = {
   wat: [
     // ---- the same value, for all that can occur
-    [/^(?!commit$|skip$|start$|min$|adler32$)/, /_s$/, /^i(32|64)\.(\w\w_u|shr_u|rem_u|extend_i32_u) in (?!.*(\(local\.set \$bb \(i64\.shr_u \(local\.get \$bb\)|0x80000000\) \(i32\.clz|\$crc\) \(i32\.const 8|\$c\) \(i32\.const 1\)\)$|\$limit\)|0xffff\)\) \(i32\.shr_u|\$src\) \(i32\.const WB-WHIST|\$sym\) \(i32\.const 257|_u \(local\.get \$e\) \(i32\.const (24|LENGTH|ELSEWHERE|END|INVALID)))/, 'addresses, lengths and counts are below 2^31, and what is shifted has its top bit clear'],
+    [/^(?!commit$|skip$|start$|min$|adler32$)/, /_s$/, /^i(32|64)\.(\w\w_u|shr_u|rem_u|extend_i32_u) in (?!.*(\(br_if \$rare|\(local\.set \$bb \(i64\.shr_u \(local\.get \$bb\)|0x80000000\) \(i32\.clz|\$crc\) \(i32\.const 8|\$c\) \(i32\.const 1\)\)$|\$limit\)|0xffff\)\) \(i32\.shr_u|\$src\) \(i32\.const WB-WHIST|\$sym\) \(i32\.const 257|_u \(local\.get \$e\) \(i32\.const (24|LENGTH|ELSEWHERE|END|INVALID)))/, 'addresses, lengths and counts are below 2^31, and what is shifted has its top bit clear'],
     [/^(fast|step)$/, /_s$/, /^i32\.\w\w_u in (?!.*br_if).*\$e\) \(i32\.const (END|INVALID)\)/, 'both are at least LENGTH here, and have their top bit set'],
     [/^fast$/, /_s$/, /^i32\.ge_u in \(if \(i32\.ge_u \(local\.get \$e\) \(i32\.const ELSEWHERE\)\) after .*\(br \$round\)\)\)$/, 'the same'],
     [/^adler32$/, /_s$/, /^i32\.(lt_u|rem_u in .*\$s1) /, 'so are the addresses here, and the smaller of the two sums'],
@@ -16,7 +16,8 @@ export const EQUIVALENT = {
     [/^fast$/, /\.(xor|add)$/, /^i64\.or in .* after .*look up the first entry$/, 'the same: $step holds no bits beyond $bc'],
     [/^fast$/, /_s$/, /^i64\.extend_i32_u in \(local\.set \$bb \(i64\.shr_u/, 'no entry takes 2^31 bits'],
     [/^(lengths|step)$/, /_s$/, /^i64\.extend_i32_u in \(local\.set \$bb \(i64\.shr_u/, 'the same'],
-    [/^fast$/, /_s$/, /^i64\.shr_u in \(local\.set \$bb \(i64\.shr_u .* after .*;;( a second one)? \(local\.set \$n .*\$was \(local\.get \$bb\)\)$/, 'the entry before has shifted in a 0'],
+    [/^fast$/, /_s$/, /^i64\.shr_u in \(local\.set \$bb \(i64\.shr_u .* after ;; \(br_if \$rare .*\$was \(local\.get \$bb\)\)$/, 'the entry before has shifted in a 0'],
+    [/^fast$/, /^i32\.shr_s$/, /^i32\.shr_u in \(local\.set \$wp .*const 24\)/, 'an entry that comes here is below 2^31'],
     [/^(build|lengths|step)$/, /\.add$/, /^i32\.or in .*\(i32\.or \((i32\.(ne|gt_u)|global\.get \$err)/, 'the sum of two that say yes is not 0 either'],
     [/^(build|join)$/, /load16_s$/, /load16_u/, 'the counts and places of symbols are at most 288'],
     [/^build$/, /i32\.load$/, /i32\.load16_u in .*(i32\.store16 offset=COUNT|COUNT\+2)/, 'the sum is stored in 16 bits; and if the next count is not 0 either, the two still differ from $used'],
@@ -71,7 +72,6 @@ export const EQUIVALENT = {
     // ---- two codes in one entry
     [/^(fast|step|decode)$/, /^([+-]1|i32\.g[te]_u)$/, /^(i32\.g[te]_u|LENGTH|ELSEWHERE|END|INVALID|2\*ONE) in .*_u \(local\.get \$e\) \(i32\.const (LENGTH|ELSEWHERE|END|INVALID|2\*ONE)\)/, 'no entry is just that number, or one less: the bits below always say something too'],
     [/^(fast|step)$/, /^i32\.le_u$/, /^i32\.lt_u in .*\$e\) \(i32\.const (LENGTH|END|INVALID)\)/, 'the same'],
-    [/^fast$/, /_s$/, /^i32\.gt_u in \(br_if \$rare/, 'it is a byte'],
     [/^step$/, /^i32\.gt_u$/, /^i32\.ge_u in .*(ENOUGH|PLENTY)/, 'a byte of input more or less makes no difference to what is worth it'],
     [/^build$/, /^i32\.le_u$/, /^i32\.eq in .*DSORTED/, 'the few symbols of the code-length code fit there too, and nobody needs them later'],
     [/^join$/, /^(always|i32\.le_u|\+1)$/, / in \(if \(i32\.lt_u \(local\.get \$sym\) \(i32\.const 256\)\) after .*SORTED/, 'the shortest code of all is no longer than the shortest of a literal: then more of SECOND is written, and more is looked at in vain'],
@@ -81,7 +81,8 @@ export const EQUIVALENT = {
     [/^join$/, /^(always|left-only|right-only|i32\.sub)$/, / in \(if \(i32\.le_u \(i32\.add \(local\.get \$n\) \(local\.get \$shortest\)\)/, 'then each entry is written once more as it is, because no second literal fits'],
     [/^join$/, /^(i32\.le_u|-1)$/, /^(i32\.lt_u|16) in .*NEAR/, 'NEAR says the same of 15 and 16: no distance symbol starts between'],
     [/^join$/, /^\+1$/, /^16 in .*NEAR.* #2$/, 'and 16 is 16'],
-    [/^fast$/, /^(i32\.ge_u|-1)$/, /^(i32\.gt_u|32) in \(br_if \$rare/, 'a match of exactly 32 bytes comes out the same on the slower path'],
+    [/^fast$/, /^([+-]1|i32\.ge_u)$/, /^((32|64)\*ONE\+0xffffff|i32\.gt_u) in \(br_if \$rare/, 'no entry has all of its lower bits set'],
+    [/^fast$/, /^i32\.load$/, /^i32\.load16_u in \(local\.set \$(d|src) \(i32\.(and \(i32\.shr_u|sub \(i32\.sub) .*offset=DBASE/, 'the numbers there have 32 bits, and here it is a distance for certain'],
     [/^fast$/, /^i32\.ge_u$/, /^i32\.gt_u in \(br_if \$round .*\$lastip/, 'the round ends a byte sooner'],
     [/^fast$/, /^(always|i32\.le_u|[+-]1)$/, /^(i32\.lt_u|42|\(i32\.lt_u .*) in .*\(i32\.const 42\)/, 'it fills up more often, and where nothing is left to fill up with the careful path takes over; and one bit more is there than $bc says, so that 41 would do'],
     [/^lengths$/, /^\+1$/, /^18 in .*REPEAT/, 'at 2^19 the bit of a repeat is not above it either'],
@@ -102,6 +103,7 @@ export const EQUIVALENT = {
     [/^step$/, /^-1$/, /^0 in .*\(local\.get \$rc\)/, 'no error is -1 here'],
     [/^build$/, /^-1$/, /^8 in .*\$i\) \(i32\.const 8\)/, 'zeros are skipped by 7 and not by 8'],
     [/^init$/, /^-1$/, /^LROOT/, 'the table for the fixed code then has 10 bits, and its first half is all that is copied'],
+    [/^fast$/, /^left-only$/, /^\(i32\.and \(local\.get \$e\) \(i32\.const 63\)\) in .* after .*offset=DBASE\+4 /, 'a shift looks at six bits only, and no more of $bc counts from here on'],
     [/^fast$/, /^\+1$/, /^1 in .*E_LCODE/, 'anything above 0 stands for the end of the block'],
     [/^crc32$/, /^\+1$/, /^-32 in|^FOLD in/, 'lengths are multiples of 16 here, so bit 0 is never set; and nobody reads the first four bytes of FOLD'],
     [/^crc32$/, /^left-only$/, /^\(i32\.and \(call \$min .*FHIST\)\) \(i32\.const FCHUNK/, 'the 16 bytes too many are done again in the next chunk'],

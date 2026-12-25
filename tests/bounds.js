@@ -31,7 +31,7 @@ const NEEDS = {
   'build v128.load': 4, // to double a table that is smaller than this
   'join v128.load': 4,  // the same
   'fast v128.load': (at) => at >= c.WB ? 1 : 0, // a match closer than 16 bytes, and what is behind a literal
-  'fast i32.load': (at) => at >= c.DBASE && at < c.DBASE + 263 ? 0 : 4, // literals point anywhere there
+  'fast i32.load16_u': 0, // literals point anywhere there
 };
 
 /** Per function, or function and instruction: the regions it may read, and those it may write. */
@@ -55,7 +55,8 @@ const POLICY = {
   'lengths i32.load8_u': [[[c.LENS - 1, 316]], []], // the length before; for the first one nothing looks at it
   'lengths v128.store': [[], [LENS]],
   'fast i64.load': [[IN], []],
-  'fast i32.load': [[LTAB, DTAB, LBASE, SLOTS], []],
+  'fast i32.load': [[LTAB, DTAB, LBASE, DBASE], []],
+  'fast i32.load16_u': [[SLOTS], []],
   'fast i32.load8_u': [[STEP], []],
   'fast i32.store8': [[], [WB]],
   'fast v128.load': [[WB, LITERALS, PERM], []], // from the output or the table, not the input

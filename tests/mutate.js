@@ -1,5 +1,5 @@
 // Tests the tests: plants one small bug at a time and sees whether any test notices.
-//   node tests/mutate.js [--target=wat,js,entry,workerd,asm] [--decisions] [--line=N] [--sample=N --seed=1] [--jobs=2]
+//   node tests/mutate.js [--target=wat,js,entry,workerd,asm] [--decisions] [--line=N,N] [--function=fast,join] [--sample=N --seed=1] [--jobs=2]
 //                        [--out=FILE] [--again=FILE] [--tests=steps,format] [--table=FILE] [--id=ID [--show]] [--list]
 // wat is src/inflate.wat, js is lib/zlibwasm.js, entry is lib/index.js, workerd is lib/workerd.js, asm is tools/wat.js.
 // --decisions leaves out what is not about a decision. --out appends one
@@ -34,8 +34,9 @@ const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${n
 
 // The test files that can notice a mutant, quickest first. package.test.js would notice
 // every change to the size of the module, by the number in the README, and some to the
-// types where there is a TypeScript. And where a path is gone, corpus.test.js says so without asking what for. That is no merit.
-const SKIP = 'numbers in the README|types in lib/|the corpus takes every path';
+// types where there is a TypeScript. And where a path is gone, corpus.test.js says so without asking what for,
+// as rounds.test.js does where copies of the same code differ. That is no merit.
+const SKIP = 'numbers in the README|types in lib/|are the same code|the corpus takes every path';
 const TARGETS = {
   wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'checksums', 'states', 'rfc', 'module', 'tables', 'random'] },
   js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'orders', 'streams', 'leftovers', 'work', 'module'] },
@@ -277,13 +278,13 @@ class Slot {
 
 async function main() {
   const lines = (file) => (file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-  const id = option('id'), line = option('line'), out = option('out'), again = option('again'), tests = option('tests')?.split(',').filter(Boolean), decisions = process.argv.includes('--decisions');
+  const id = option('id'), line = option('line'), functions = option('function')?.split(','), out = option('out'), again = option('again'), tests = option('tests')?.split(',').filter(Boolean), decisions = process.argv.includes('--decisions');
   const targets = (id ? id.split(':')[0] : option('target', 'wat,js,entry,workerd,asm')).split(','), done = new Set(lines(out).map((m) => m.id)), survived = again && new Set(lines(again).filter((m) => m.verdict === 'survived').map((m) => m.id));
   /** the test files that get to this line of the JavaScript, if it has a decision that says so */
   const lineage = new Map();
   for (const { file, id, tests: by } of option('table') ? JSON.parse(fs.readFileSync(option('table'), 'utf8')) : []) { const key = `${file}:${id.split(':')[0]}`; lineage.set(key, new Set([...lineage.get(key) ?? [], ...by])); }
   const there = (target, line) => (target === 'wat' ? undefined : lineage.get(`${TARGETS[target].file}:${line}`));
-  let todo = targets.flatMap(mutants).filter((m) => (!id || m.id === id) && (!line || m.line === Number(line)) && (!decisions || m.decides) && (!survived || survived.has(m.id)));
+  let todo = targets.flatMap(mutants).filter((m) => (!id || m.id === id) && (!line || line.split(',').includes(String(m.line))) && (!functions || functions.includes(m.where)) && (!decisions || m.decides) && (!survived || survived.has(m.id)));
   if (option('sample')) todo = random(Number(option('seed', 1))).sample(todo, Number(option('sample'))); // in random order, so what is done of it is a sample too
   todo = todo.filter((m) => !done.has(m.id));
   const print = ({ id, where, from, to }) => console.log(`${id}  ${where}  ${from}  ->  ${to || '(nothing)'}`);

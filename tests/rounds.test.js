@@ -51,7 +51,7 @@ test('literals: four entries a round, of two literals each if the codes are shor
 
 test('the four entries that a round of $fast takes are the same code', () => {
   const text = fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'), fast = text.slice(text.indexOf('(func $fast'), text.indexOf('(br $round))'));
-  const copies = fast.match(/ \(local\.set \$n \(i32\.and \(local\.get \$e\) \(i32\.const 63\)\)\)\n[^;]*;; I4\n[^;]*\$wp\) \(local\.get \$len\)\)\)\n/g);
+  const copies = fast.match(/ \(br_if \$rare [^;]*;; I4\n[^;]*?\(local\.set \$e \(local\.get \$next\)\)\n/g);
   assert.equal(copies?.length, 4);
   assert.equal(new Set(copies).size, 1);
 });

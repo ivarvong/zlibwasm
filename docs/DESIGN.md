@@ -34,7 +34,7 @@ Such entries take 1 to 3 microseconds to make, in which about a kilobyte of inpu
 
 What comes next, a literal or a match, is what a processor cannot foresee, and each wrong guess costs about as much as decoding two entries. So the loop doesn't ask. Every entry copies 32 bytes to the output and then moves on by as many as count. For a match they come from its distance back; for literals they come from the table, whose entry has the literals in it, byte by byte. Only what does not fit this leaves the straight path: matches of more than 32 bytes, those so close that they overlap what is copied at once, codes that need the second level, a length whose distance is not in its entry, and the end of the block.
 
-The bit buffer is kept two bits higher than it need be. An entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift, and that is on the one path that everything else waits for. The next entry is looked up before the copy of this one, for the same reason.
+Everything waits for one chain: an entry says how many bits to drop, and what is next in the buffer then says which entry follows. So that chain comes first and has no instruction too many. The bit buffer is kept two bits higher than it need be: an entry is 4 bytes, so the buffer and-ed with a mask is the offset of the entry, without a shift. A shift looks only at the low six bits of its count, and those of an entry are the number of bits, so the entry itself is the count. The next entry is looked up before the copy of this one, for the same reason.
 
 Longer matches are copied 64 bytes at a time. If the distance is shorter than 16, the pattern is first spread over 16 bytes with a shuffle.
 

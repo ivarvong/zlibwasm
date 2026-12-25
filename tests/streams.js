@@ -103,15 +103,22 @@ export function tree(r, n, max) {
  * A raw deflate stream built symbol by symbol: any mix of block types, random
  * codes up to 15 bits, every length and distance symbol, matches up to 32 KiB
  * back. About a third are damaged, in places a compressor's output never is.
+ * With `far`, most of it has 32 KiB of output before it and enough input behind it
+ * for the wide table. That is where real data spends its time, in $fastw and $fastl.
  */
-export function randomDeflate(r) {
-  const bits = new Bits(), blocks = 1 + r(6), target = r(8) < 5 ? 300 : r.pick([5000, 70000, 200000]);
+export function randomDeflate(r, far = false) {
+  const bits = new Bits(), blocks = 1 + r(6), target = far ? 70000 : r(8) < 5 ? 300 : r.pick([5000, 70000, 200000]);
   let made = 0;
+  if (far) { // 32 KiB and more to begin with, from some 3 KiB of input
+    const phrases = Array.from({ length: 30 }, () => r.bytes(20 + r(200))), front = [];
+    while (made < 32768 + r(300)) { front.push(r.pick(phrases)); made += front.at(-1).length; }
+    bits.raw(zlib.deflateRawSync(Buffer.concat(front), { finishFlush: zlib.constants.Z_SYNC_FLUSH }));
+  }
   for (let b = 1; b <= blocks; b++) {
-    const type = r(8) === 0 ? 0 : r(4) === 0 ? 1 : 2;
+    const type = far && b === blocks ? 0 : r(8) === 0 ? 0 : r(4) === 0 ? 1 : 2;
     bits.put(b === blocks ? 1 : 0, 1).put(type, 2);
     if (type === 0) {
-      const data = r.bytes(r(5) ? r(400) : r(r(4) ? 5000 : 65536));
+      const data = r.bytes(far && b === blocks ? 2100 * r(4) : r(5) ? r(400) : r(r(4) ? 5000 : 65536));
       bits.align().put(data.length, 16).put(data.length ^ 0xffff ^ (r(60) ? 0 : 1 << r(16)), 16).raw(data);
       made += data.length;
       continue;
@@ -274,13 +281,13 @@ export function damage(r, data) {
 
 /** One random case for the differential test. */
 export function randomCase(r) {
-  const format = r.pick(['zlib', 'gzip', 'raw']), kind = r(10);
+  const format = r.pick(['zlib', 'gzip', 'raw']), kind = r(14);
   if (kind === 0) {
     const start = { zlib: [0x78, 0x9c], gzip: [0x1f, 0x8b, 8, r(32)], raw: [] }[format];
     return { format, data: Buffer.concat([Buffer.from(r(4) ? start : []), r.bytes(r(200))]) };
   }
-  if (kind < 6) {
-    const deflate = randomDeflate(r);
+  if (kind < 6 || kind > 9) {
+    const deflate = randomDeflate(r, kind > 9);
     if (format === 'raw') return { format, data: deflate };
     const ref = reference(deflate, 'raw'); // for the checksum
     return { format, data: wrap[format](ref.kind === 'done' ? deflate.subarray(0, ref.consumed) : deflate, ref.output ?? Buffer.alloc(0)) };
