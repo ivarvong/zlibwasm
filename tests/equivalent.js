@@ -171,7 +171,7 @@ export const EQUIVALENT = {
     [/^(stream|pull)$/, /^([+-]1|>)$/, /^(0|65536|16384|>=) in .*work( \+?=|\) >=| >=)/, 'the event loop gets its turn a little earlier or later'],
     [/^stream$/, /^([+-]1|>=)$/, /^(4|>) in .*> MUCH/, 'it changes lanes a step earlier or later'],
     [/^pull$/, /^never$/, /^chunk\.length in if \(unread/, 'then it goes into the inflater, and is found there'],
-    [/^stream$/, /^never$/, /^!running in if/, 'the platform lets nobody end or fail either side twice, `result` settles once, and there is no second inflater to give back'],
+    [/^stream$/, /^(never|removed)$/, /^(!running|return) in if \(!running\) return/, 'the platform lets nobody end or fail either side twice, `result` settles once, and there is no second inflater to give back'],
     [/^stream$/, /^always$/, /^state === 'input' in if/, 'then more input goes in as soon as there is room; if its chunk has been detached, that is an error sooner'],
     [/^multiply$/, /^>>$/, /return product/, 'it is made unsigned at the end'],
   ],
