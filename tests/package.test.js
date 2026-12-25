@@ -105,8 +105,10 @@ test('and its streams give the event loop a turn without a timer, where there is
     console.log(timers + waits.length > 8 * 40); // they share each turn, so there are more of them`;
   const before = (scheduler) => `const { setTimeout: real, setImmediate } = globalThis; globalThis.timers = 0; globalThis.waits = []; performance.now = () => 0; // it stands still in workerd
     globalThis.setTimeout = (...args) => { timers++; return real(...args); }; globalThis.scheduler = ${scheduler};`;
-  for (const scheduler of ['undefined', '{ postTask() {} }']) assert.equal(inWorker(script, before(scheduler)), 'true 18 true 0\ntrue\n');
-  assert.equal(inWorker(script, before('{ wait(ms) { waits.push(ms); return new Promise(setImmediate); } }')), 'true 0 true 18\ntrue\n');
+  for (const scheduler of ['undefined', '{ postTask() {} }']) assert.equal(inWorker(script, before(scheduler)), 'true 17 true 0\ntrue\n');
+  assert.equal(inWorker(script, before('{ wait(ms) { waits.push(ms); return new Promise(setImmediate); } }')), 'true 0 true 17\ntrue\n');
+  // at the top level of a Worker's own module there is no waiting, and nobody to wait for
+  assert.equal(inWorker(script, before('{ async wait(ms) { waits.push(ms); throw new Error("Disallowed operation called within global scope"); } }')), 'true 0 true 17\ntrue\n');
 });
 
 test('and many that begin at the same time share the first turns too', { skip: 'Bun' in globalThis && 'needs module hooks' }, () => {

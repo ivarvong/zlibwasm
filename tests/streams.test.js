@@ -362,7 +362,7 @@ test('the event loop gets a turn for every 2 MiB, and not after each step, or fo
 /** `n` streams with an inflater each; fewer in Bun, where an instance takes milliseconds and a test has five seconds. */
 const crowd = (n) => ('Bun' in globalThis ? Math.ceil(n / 5) : n);
 
-// Counted in the turns that a timer has a chance in. With a budget for each stream it would be fifty times as much.
+// Counted in the turns that a timer has a chance in, which is not each of them. With a budget for each stream it would be fifty times as much.
 for (const [many, size] of [[50, 2 ** 22], [crowd(300), 2 ** 20]]) test(`many streams at once get no more time between two turns than one: ${many}`, async () => {
   const data = zlib.gzipSync(Buffer.alloc(size, 'many streams '));
   let since = 0, most = 0, all = 0;
@@ -372,21 +372,28 @@ for (const [many, size] of [[50, 2 ** 22], [crowd(300), 2 ** 20]]) test(`many st
   after(chance);
   await Promise.all(Array.from({ length: many }, async () => { for await (const { length } of source(data).pipeThrough(gunzipStream())) { all += length; since += length; } }));
   assert.equal(all, many * size);
-  assert(most <= 2 ** 22, `${most / 2 ** 20} MiB of ${many} streams between two turns`);
+  assert(most <= 2 ** 23, `${most / 2 ** 20} MiB of ${many} streams between two turns`);
 });
 
 for (const [format, open] of /** @type {const} */ ([['zlib', () => inflateStream('zlib')], ['gzip', gunzipStream]])) test(`each waits for no more than a step of every other: a small stream of ${format} does not stand behind bombs, and no bomb overtakes another`, async () => {
   const bombs = Array.from({ length: crowd(40) }, () => ({ ...quiet(gunzipStream()), size: 0 })), step = 65536;
   const reading = Promise.all(bombs.map(async (b) => { b.writer.write(bomb).catch(() => {}); for (let next; !(next = await b.reader.read()).done;) b.size += next.value.length; }));
-  while (bombs.some(({ size }) => size < 2 ** 20)) await turn();
+  while (bombs.some(({ size }) => size < 2 ** 23)) await turn();
+  const start = bombs.map(({ size }) => size); // all are in the second lane, which they have come to one by one
   for (let i = 0; i < 20; i++) {
-    const before = bombs.map(({ size }) => size);
+    const from = bombs.map(({ size }) => size), before = from.map((size, n) => size - start[n]);
     assert(Math.max(...before) - Math.min(...before) <= bombs.length * step, 'one is far ahead'); // nobody waits while there is work left in a turn, so one may have most of it
     assert.equal((await collect(source(format === 'zlib' ? compressed.small : zlib.gzipSync('small')).pipeThrough(open()))).toString(), 'small');
-    const during = Math.max(...bombs.map(({ size }, n) => size - before[n]));
+    const during = Math.max(...bombs.map(({ size }, n) => size - from[n]));
     assert(during <= 160 / bombs.length * step, `a bomb made ${during} bytes while a small stream waited`);
     for (let n = i; n >= 0; n--) await turn();
   }
+  // Nor one that comes in many small pieces: every piece is a step, but it does not wait for all the bombs before each.
+  let turns = 0, counting = true;
+  (function count() { turns++; if (counting) setImmediate(count); })();
+  assert((await soon(collect(source(zlib.deflateSync(plain.subarray(-300)), 1).pipeThrough(inflateStream('zlib'))))).equals(plain.subarray(-300)));
+  counting = false;
+  assert(turns <= 100, `${turns} turns for 311 pieces`);
   for (const { reader } of bombs) reader.cancel();
   await reading;
 });
@@ -433,7 +440,7 @@ test('nor do many small chunks hold it up', async () => {
   reader.read().catch(() => {});
   await soon(writer.write(Buffer.from([0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 0])));
   const turns = await turnsIn(async () => { for (let i = 0; i < 3000; i++) await writer.write(one); });
-  assert(turns >= 20 && turns <= 30, `${turns} turns for 3000 chunks`);
+  assert(turns >= 5 && turns <= 10, `${turns} turns for 3000 chunks`);
   await reader.cancel();
 });
 
@@ -447,8 +454,9 @@ test('without a clock, the bytes alone say when the event loop has its turn', as
 });
 
 test('a step that has waited for its turn is taken by whoever calls it, and only one for each read', async () => {
-  const { inflateStream: open, provide, share } = await import('../lib/zlibwasm.js?no turn'), steps = [];
-  provide(() => new WebAssembly.Module(module()), { free: () => false, wait(step) { const { left } = share; steps.push(() => { step(); return left - share.left; }); } });
+  const { inflateStream: open, provide } = await import('../lib/zlibwasm.js?no turn'), steps = [];
+  const lane = { left: 0, free: () => false, wait(step) { steps.push(() => { const { left } = lane; step(); return left - lane.left; }); } };
+  provide(() => new WebAssembly.Module(module()), [lane, lane]);
   const { writer, reader } = quiet(open('zlib'));
   writer.write(zlib.deflateSync(Buffer.alloc(2 ** 20))).catch(() => {});
   for (let n = 0; n < 3; n++) {

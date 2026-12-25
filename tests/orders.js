@@ -48,7 +48,7 @@ let loaded = 0;
 /**
  * lib/zlibwasm.js with steps of at most `make` bytes and `room` bytes for input, so that
  * a few bytes take several steps, and with a turn of the event loop after `turn` of them
- * (1/4 is every one: a step that only wants input counts for a quarter).
+ * (1/16 is every one: a step that only wants input counts for no less).
  * Each inflater goes out on a lease, which notices whoever uses it after giving it back.
  */
 export async function load({ edit = (text) => text, make = 2, room = 4, turn = Infinity } = {}) {
@@ -62,9 +62,10 @@ export async function load({ edit = (text) => text, make = 2, room = 4, turn = I
   const lib = await import(`data:text/javascript;base64,${Buffer.from(`${text}\nexport const hooks = {}; // number ${++loaded}, or it would be the same module as before`).toString('base64')}`);
   const module = new WebAssembly.Module(fs.readFileSync(fileURLToPath(new URL('../lib/inflate.wasm', import.meta.url)))), leases = new WeakMap();
   const small = () => { const { exports } = new WebAssembly.Instance(module); return { ...exports, step: (n) => exports.step(Math.min(n, make)), begin: () => Math.min(exports.begin(), room) }; };
-  const rest = () => { lib.share.left = turn * 65536; };
-  lib.provide(() => module, { free: () => lib.share.left > 0, wait(step) { Life.current.later.push(() => { rest(); step(); }); Life.current.notice(); } });
+  const share = { left: 0, free: () => share.left > 0, wait(step) { Life.current.later.push(() => { rest(); step(); }); Life.current.notice(); } }, rest = () => { share.left = turn * 65536; };
+  lib.provide(() => module, [share, share]);
   Object.assign(lib.hooks, {
+    share,
     rest,
     small,
     life: () => Life.current,
@@ -332,7 +333,7 @@ export async function explore(lib, names, { events = 'WCwRrXA', burst = 2, revis
       played.states = check(worlds, played, states, events, known);
     } catch (error) { error.message = `--world='${names}' --play='${order}': ${error.message}`; if (!wrong) throw error; faults.length = 0; wrong(order, error); return played; }
     on?.(order, played);
-    const at = played.states.map((all, i) => `${all.map(([, k]) => k).join()} ${played.lives[i].leases.length} ${played.lives[i].lease.steps} ${played.lives[i].lease.pushed}`).join(' ') + (lib.turns ? ` ${lib.share.left}` : ''), n = visits.get(at) ?? 0;
+    const at = played.states.map((all, i) => `${all.map(([, k]) => k).join()} ${played.lives[i].leases.length} ${played.lives[i].lease.steps} ${played.lives[i].lease.pushed}`).join(' ') + (lib.turns ? ` ${lib.hooks.share.left}` : ''), n = visits.get(at) ?? 0;
     visits.set(at, n + 1);
     const dead = played.states.every((all) => all.every(([m]) => !m.run && !m.fly && !m.wait && m.w !== 'ok')); // the platform calls the library no more
     if (n < revisit && !dead) { if (!n) count.states++; todo.push({ order: `${order}|`, states: played.states.map((all) => all.map(([m]) => m)) }); }
@@ -392,7 +393,7 @@ export const FAMILIES = {
   odd: [['empty/2', 'fixed/2', 'empty+1/2/ok', 'empty+2/2/late!'], { events: ALL, odd: 2, dots: 1 }],
   triples: [['empty/', 'empty/2', 'empty+1/2', 'empty+1/2/ok', 'empty+1/2/throws', 'corrupt/', 'nothing/'], { events: MAIN, burst: 3, odd: 1, dots: 1 }],
   // the stream waits for a turn of the event loop after every step, or after some
-  turns: [['fixed/2', 'fixed/', 'stored/6', 'short/2', 'corrupt/6', 'limit/3', 'members/22', 'fixed+1/5', 'fixed+1/5/ok', 'fixed+1/5/throws', 'fixed+1/4/X'], { events: ALL, odd: 1, dots: 1 }, { turn: 1 / 4 }],
+  turns: [['fixed/2', 'fixed/', 'stored/6', 'short/2', 'corrupt/6', 'limit/3', 'members/22', 'fixed+1/5', 'fixed+1/5/ok', 'fixed+1/5/throws', 'fixed+1/4/X'], { events: ALL, odd: 1, dots: 1 }, { turn: 1 / 16 }],
   rarely: [['fixed/0,2', 'stored/6,9', 'members/22', 'fixed+1/5/ok'], { events: ALL, odd: 1, dots: 1 }, { turn: 1 }],
   // steps that are not small, so that one makes output and ends, or fails, as well
   whole: [['fixed/', 'fixed/2', 'fixed+1/', 'fixed+1//ok', 'fixed+1//throws', 'stored/6', 'corrupt/', 'corrupt/3', 'limit/', 'larger/', 'smaller/', 'sum/', 'short/', 'members/', 'members/30', 'junk/'], { events: ALL, odd: 1, dots: 1 }, { make: 64, room: 64 }],
@@ -407,8 +408,8 @@ export const QUICK = [
   [['empty+1/2/throws', 'empty+1//late'], { events: 'WrXA', odd: 1, dots: 1 }],
   [['empty/1'], { events: 'WCRX', odd: 1, dots: 1 }],
   [['fixed/2'], { events: 'wrD', dots: 1 }],
-  [['fixed/2'], { events: 'wrX', odd: 1, dots: 1 }, { turn: 1 / 4 }],
-  [['corrupt/3', 'short/2'], { events: 'wrX', burst: 1, odd: 1 }, { turn: 1 / 4 }],
+  [['fixed/2'], { events: 'wrX', odd: 1, dots: 1 }, { turn: 1 / 16 }],
+  [['corrupt/3', 'short/2'], { events: 'wrX', burst: 1, odd: 1 }, { turn: 1 / 16 }],
   [['empty/ empty/'], { events: 'wrX', burst: 1, odd: 1 }],
 ];
 
