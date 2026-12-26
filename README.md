@@ -157,7 +157,7 @@ console.log(crc32Combine(crc32(a), crc32(b), b.length).toString(16));   // cbf43
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="bench/race/results/speed-dark.svg">
-  <img alt="Decompression speed in MiB of output per second on the Silesia corpus, zlib and gzip: zlibwasm 790 and 833, Node's zlib 391 and 361, Blood in WebAssembly 622 and 513" src="bench/race/results/speed-light.svg" width="600">
+  <img alt="Decompression speed in MiB of output per second on the Silesia corpus, zlib and gzip: zlibwasm 758 and 836, Node's zlib 379 and 359, Blood in WebAssembly 608 and 519" src="bench/race/results/speed-light.svg" width="600">
 </picture>
 
 How many times as fast zlibwasm is, on the 12 files of the Silesia corpus and three JSON files: the geometric mean, and the worst and the best file. Node 24, one x86 machine.
@@ -165,36 +165,36 @@ How many times as fast zlibwasm is, on the 12 files of the Silesia corpus and th
 | | mean | worst | best |
 |---|--:|--:|--:|
 | **a zlib stream, size not known** (`inflateSync`) | | | |
-| Node's zlib | 2.1 | 1.5 | 3.4 |
-| Node's zlib, `chunkSize` of 1 MiB | 1.8 | 1.4 | 2.8 |
+| Node's zlib | 2.0 | 1.5 | 3.3 |
+| Node's zlib, `chunkSize` of 1 MiB | 1.7 | 1.3 | 3.0 |
 | Blood's inflate, in WebAssembly | 1.3 | 1.1 | 1.5 |
-| pako | 6.8 | 4.5 | 13.9 |
-| fflate, which verifies no checksum | 6.6 | 4.2 | 14.4 |
+| pako | 6.6 | 4.3 | 12.5 |
+| fflate, which verifies no checksum | 6.5 | 4.3 | 11.7 |
 | **a zlib stream, size known** (`expectedSize`) | | | |
-| Node's zlib, one buffer of that size | 1.8 | 1.1 | 2.8 |
-| Blood's inflate, in WebAssembly | 1.4 | 1.3 | 1.6 |
+| Node's zlib, one buffer of that size | 1.8 | 1.0 | 2.6 |
+| Blood's inflate, in WebAssembly | 1.4 | 1.2 | 1.6 |
 | libdeflate, compiled to WebAssembly with 64-bit reads | 2.0 | 1.6 | 2.4 |
 | **a whole .gz file** (`gunzipSync`) | | | |
-| Node's zlib | 2.4 | 1.7 | 3.7 |
-| Node's zlib, size given | 2.0 | 1.6 | 3.0 |
-| Blood's inflate, in WebAssembly | 1.7 | 1.5 | 2.3 |
+| Node's zlib | 2.4 | 1.8 | 3.7 |
+| Node's zlib, size given | 2.0 | 1.6 | 2.9 |
+| Blood's inflate, in WebAssembly | 1.7 | 1.5 | 2.1 |
 | **one web stream** (`inflateStream`) | | | |
-| `DecompressionStream` | 4.2 | 2.8 | 5.7 |
-| `zlib.createInflate` | 3.4 | 2.4 | 4.9 |
-| `zlib.createInflate`, `chunkSize` of 1 MiB | 1.8 | 1.0 | 2.8 |
+| `DecompressionStream` | 4.0 | 2.7 | 5.5 |
+| `zlib.createInflate` | 3.4 | 2.1 | 4.5 |
+| `zlib.createInflate`, `chunkSize` of 1 MiB | 1.8 | 0.9 | 2.4 |
 
 Where it isn't ahead:
 
 - **Many large streams at once**: Node's streams use several threads. With eight at once on 4 cores they are on average about level by default, and nearly twice as fast with a `chunkSize` of 1 MiB.
 - **Very compressible data**: on `citm_catalog.json` Node's zlib is about as fast if you give it one buffer of the right size, or read it as a stream with a `chunkSize` of 1 MiB. On `instruments.json`, one of the 15 other files below, it was up to 1.1 times as fast with such a buffer.
-- **Blood in WebAssembly, on some very compressible JSON**: on `instruments.json` the two are level on zlib streams. On `citm_catalog.json` cut into pieces of 4 KiB they are level too, and Blood is 1.1 times as fast if the size is known. On Node 22 the lead over it is smaller in general: on zlib streams with the size not known 1.2 on average, and 1.05 on `webster`.
-- **Stored data**, such as pictures in a .gz file: that is only copying. The two are about level, and Node's zlib was up to 1.2 times as fast with one buffer of the right size.
-- **Native libdeflate**: [libdeflate](https://github.com/ebiggers/libdeflate) called from C, writing into a buffer that is there already, is within a quarter of `Inflater`'s speed, more or less, on 14 of the 15 files, and 2.1 times as fast on the most compressible one.
+- **Blood in WebAssembly**: zlibwasm is ahead of it on all 30 files, but not on small data that is nearly constant: on 200 KB of zeros, or a bitmap in two colours, Blood is up to 1.2 times as fast, and up to 1.4 times into a buffer that is there already. On `citm_catalog.json` cut into pieces of 4 KiB the two are level. On Node 22 the lead is smaller in general: on zlib streams with the size not known 1.2 on average, and 1.07 on `webster`.
+- **Stored data**, such as pictures in a .gz file: that is only copying. The two are about level, and which one is ahead changes from run to run.
+- **Native libdeflate**: [libdeflate](https://github.com/ebiggers/libdeflate) called from C, writing into a buffer that is there already, is within about a quarter of `Inflater`'s speed, more or less, on 14 of the 15 files, and 2.1 times as fast on the most compressible one.
 - **ARM**: not measured yet.
 
 The biggest speedup here, looking up a match's length and distance together, comes from [Blood](https://github.com/anomalyco/blood)'s inflate.
 
-On 15 other files, which were not used for tuning, the averages are 2.4 against Node's zlib on zlib streams, 2.6 on .gz files, and 1.2 and 1.6 against Blood in WebAssembly. [bench/race](bench/race/README.md) has every file, the versions, the method, and how to repeat it. `node bench/bench.js` is a quick look that needs nothing but Node. It also prints the longest single step: about 0.1 ms for text and machine code, and up to 0.4 ms for streams made to be slow, once the code is warm. The first steps of a process take several times as long.
+On 15 other files, which were not used for tuning, the averages are 2.4 against Node's zlib on zlib streams, 2.6 on .gz files, and 1.3 and 1.6 against Blood in WebAssembly. [bench/race](bench/race/README.md) has every file, the versions, the method, and how to repeat it. `node bench/bench.js` is a quick look that needs nothing but Node. It also prints the longest single step: about 0.1 ms for text and machine code, and up to 0.4 ms for streams made to be slow, once the code is warm. The first steps of a process take several times as long.
 
 ## Where it runs
 
@@ -202,7 +202,7 @@ Tested on Node 22 and 24, Bun 1.4, workerd (the open-source engine of Cloudflare
 
 It needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4 or later) and a little-endian machine, which nearly all are (not IBM Z).
 
-- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. Minified, all of it is 29 KB, or 12.9 KB gzipped. A Content-Security-Policy that restricts scripts needs `'wasm-unsafe-eval'` in its `script-src`; for a worker, that is the policy its own script came with. The module is compiled synchronously; Chrome before 115 (July 2023) allows that for more than 4 KB only in a worker. If there is much to do, use the streams in a worker: on a page, each turn can block for a few milliseconds.
+- **Node, browsers, Bun, Deno**: the module is embedded as base64, so there is no file to serve. Minified, all of it is 29 KB, or 12.8 KB gzipped. A Content-Security-Policy that restricts scripts needs `'wasm-unsafe-eval'` in its `script-src`; for a worker, that is the policy its own script came with. The module is compiled synchronously; Chrome before 115 (July 2023) allows that for more than 4 KB only in a worker. If there is much to do, use the streams in a worker: on a page, each turn can block for a few milliseconds.
 - **Cloudflare Workers**: a Worker may not compile WebAssembly while it handles a request, so the package has a second entry that imports the `.wasm` file. Wrangler picks it by itself. Other bundlers need the `workerd` condition and a rule for `.wasm`, in esbuild `--conditions=workerd --loader:.wasm=copy`. It needs no `nodejs_compat`, and for the streams a compatibility date of 2022-11-30 or later.
 
 A stream takes its 192 KiB with its first input and gives them back at its end. Its JavaScript objects are some 15 KB more. So limit how many streams strangers can keep open:
@@ -210,7 +210,7 @@ A stream takes its 192 KiB with its first input and gives them back at its end. 
 - In a Worker an isolate has 128 MiB. Some 600 open streams use that up, and then requests can fail.
 - In Node, memories reserve address space: Node 22 gave out about 13,000 of them per process here, and Node 24 about 16,000.
 
-`inflateSync` keeps memory for its next call. Without an `expectedSize`, output of more than some 20 KB is decoded in one shared instance, whose memory can grow by up to 8 MiB and never shrinks. There is one of these per process or isolate, however many calls you make. Up to 16 idle instances of 192 KiB stay as well, and up to 24 MiB of blocks until the garbage collector takes them. With an `expectedSize` nothing grows, nor does it in streams, `Inflater` and `gunzipSync`.
+`inflateSync` keeps memory for its next call. Without an `expectedSize` it decodes in one shared instance, whose memory grows with the output by up to 8 MiB and never shrinks. Output of up to some 20 KB never makes it grow. There is one of these per process or isolate, however many calls you make. Up to 16 idle instances of 192 KiB stay as well, and up to 24 MiB of blocks until the garbage collector takes them. With an `expectedSize` nothing grows, nor does it in streams, `Inflater` and `gunzipSync`.
 
 Two more things to know in a Worker: a stream belongs to the request that made it, so don't use it in another; an `Inflater` can be reused. And while the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set; `reader.cancel()` and `writer.abort()` always work.
 

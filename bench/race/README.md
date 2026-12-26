@@ -29,7 +29,7 @@ The full tables, for every file and contender, are in [results/](results/).
 
 Whoever tunes on the files of a benchmark can end up good at those files alone. So here are 15 others, picked before an earlier round of tuning. No version was tuned on them, though they have been raced several times since: 9 JSON files of [simdjson-data](https://github.com/simdjson/simdjson-data), and a web page, a list of URLs, two long texts, a protocol buffer and a chess table of [snappy's tests](https://github.com/google/snappy/tree/main/testdata). They are in `results/held-back-node22.txt` and `-node24.txt`, and `--held-back` races them.
 
-`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself.
+`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself. `results/nearly-constant-node22.txt` has made-up data that `corpus.js` doesn't make, where Blood is ahead in part: 200 KB, 1 MB and 20 MB of zeros, a bitmap of 640 × 480 bytes with a disc in a second colour, and 20,000 lines of similar JSON, in that order.
 
 ## Again
 
