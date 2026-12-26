@@ -29,7 +29,7 @@ export const files = {
   'citm_catalog.json': 'a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059',
   'twitter.json': 'a08b769f32b95f426cbc3abafcec65c1a19d3eb544d4ddf320eae142c99efc5d',
 };
-/** Chosen before the last round of tuning, and not looked at in it. @type {Record<string, string>} */
+/** Chosen before an earlier round of tuning. No version was tuned on them. @type {Record<string, string>} */
 export const heldBack = {
   'apache_builds.json': 'f8e3422ac7d3c3550674afcb37e979e4e9bbeccffdb66933423495d55b6f5c74',
   'geo.protodata': '7c2875cd6d06c954240ba644618d1e1f2a167e4541731f019de5b4c1f8080f24',

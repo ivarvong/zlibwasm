@@ -1,6 +1,6 @@
 {
   "name": "zlibwasm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Decompresses zlib, gzip and raw deflate in WebAssembly: exact end of stream, output limits, streams in fixed memory, no dependencies.",
   "license": "MIT",
   "author": "Ivar Vong",

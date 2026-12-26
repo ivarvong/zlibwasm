@@ -204,7 +204,7 @@ test('the speeds in the README are those in bench/race/results', () => {
     const [, first, ...cells] = line.split('|').map((cell) => cell.trim());
     if (first.startsWith('**')) { group = Object.entries(groups).find(([title]) => first.includes(title))?.[1]; assert(group, first); continue; }
     const row = group[names.find(([words]) => first.includes(words))[1]];
-    assert.deepEqual(cells.slice(0, 3), ['mean', 'worst', 'best'].map((column) => Number(row[column]).toFixed(1)), first);
+    assert.deepEqual(cells.slice(0, 3), ['mean', 'worst', 'best'].map((column) => (Math.round(Number(row[column]) * 100 / 10) / 10).toFixed(1)), first);
     rows++;
   }
   assert(rows >= 12);

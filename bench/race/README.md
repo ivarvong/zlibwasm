@@ -1,6 +1,6 @@
 # The race
 
-zlibwasm against other inflate implementations, on files that anybody can get: the 12 files of the [Silesia corpus](https://github.com/MiloszKrajewski/SilesiaCorpus), and the three JSON files of [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark). Some of them were also used to tune zlibwasm, so there are [15 more](#files-held-back) that were not.
+zlibwasm against other inflate implementations, on files that anybody can get: the 12 files of the [Silesia corpus](https://github.com/MiloszKrajewski/SilesiaCorpus), and the three JSON files of [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark). Some of them were also used to tune zlibwasm, so there are [15 more](#15-files-not-used-for-tuning) that were not.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="results/files-dark.svg">
@@ -12,7 +12,7 @@ The full tables, for every file and contender, are in [results/](results/).
 ## Method
 
 - Every file is compressed with Node's zlib at level 6. Each contender decompresses it once and has to return the right bytes, or, where the output is not kept, the right number of them; then the clock runs.
-- All contenders take turns in one process, in a new order each round, and the garbage is collected before each turn, so that nobody pays for somebody else's. A turn makes at least 16 MiB of output, so small files are decompressed several times in it. A figure is the best of the rounds in a process, and the median over the processes; the first line of each results file says how many. The means are geometric. On a single file, less than a tenth more or less is a tie: that much changes from run to run.
+- All contenders take turns in one process, in a new order each round, and the garbage is collected before each turn, so that nobody pays for somebody else's. A turn makes at least 16 MiB of output, so small files are decompressed several times in it. A figure is the best of the rounds in a process, and the median over the processes; the first line of each results file says how many. The means are geometric. A small lead on a single file can flip from one process to the next: `--each` prints the ratio for every process, and `results/closest-node22.txt` has the files where Blood in WebAssembly comes closest.
 - **Size not known**: the call that somebody would make who has only the compressed bytes. **Size known**: one buffer of the right size from the start, in the way each library offers. **Into a buffer that is there already**: no memory is allocated. zlibwasm copies each step into one large buffer; the others make their output in WebAssembly's memory, where it stays.
 - A .gz file says its size at the end. zlibwasm, Blood and fflate allocate by that. Node doesn't, so there is a row for Node with the size given as well.
 - zlibwasm's output limit is raised, because one file is larger than its default of 32 MiB. Everything else is as it comes, unless a row says otherwise.
@@ -21,17 +21,19 @@ The full tables, for every file and contender, are in [results/](results/).
 ## What could be unfair
 
 - **To Node**: `chunkSize` is 16 KiB by default, and larger chunks are faster. Both are in the tables, for whole buffers and for streams. Node's streams use several threads (the machine has 4 cores), so there is a table with eight streams at once as well. Node's zlib is Chromium's, with SIMD.
-- **To Blood**: `blood/zrace.blood` is a thin wrapper around its `std.compress`. For zlib streams it keeps tables and buffers from call to call, and gives the spare room behind the output that Blood's fastest loop asks for. For .gz files it calls Blood's one-shot function, which takes neither. The lead is larger there probably because of the CRC-32, for which Blood uses tables in WebAssembly and zlibwasm SIMD. The compiler is release 0.0.23 with its default settings; the WebAssembly is built with SIMD. `results/` also has Blood's unreleased code of December 25, commit f39907b. Blood compiled to native code is not in these tables.
-- **To libdeflate**: in WebAssembly it takes a 32-bit bit buffer, because pointers have 32 bits there. "libdeflate 64-bit" is a build where we changed that one type. It was not written for WebAssembly, and it has no streaming. Native libdeflate and zlib-ng are in `results/native.txt`: compare them with "into a buffer that is there already", which is what they do.
+- **To Blood**: `blood/zrace.blood` is a thin wrapper around its `std.compress`. For zlib streams it keeps tables and buffers from call to call, and with the size known it gives the spare room behind the output that Blood's fastest loop asks for. Both libraries keep the memory they have grown to for the next call: zlibwasm up to 8 MiB, and up to 24 MiB of blocks that the garbage collector may take; Blood as much as its largest call needed. For .gz files it calls Blood's one-shot function, which takes the kept buffer, but no tables and no size. The lead is larger there probably because of the CRC-32, for which Blood uses tables in WebAssembly and zlibwasm SIMD. The compiler is release 0.0.23 with its default settings; the WebAssembly is built with SIMD. `results/` also has Blood's unreleased code of December 25, commit f39907b. Blood compiled to native code is not in these tables.
+- **To libdeflate**: in WebAssembly it takes a 32-bit bit buffer, because pointers have 32 bits there. "libdeflate 64-bit" is a build where we changed that one type. It was not written for WebAssembly, and it has no streaming. Native libdeflate and zlib-ng are in `results/native.txt`: compare them with "into a buffer that is there already", which is what they do. They are the best of five processes, not the median.
 - **To everybody else**: one virtual x86 machine. Nothing here was measured on ARM or in a browser.
 
-## Files held back
+## 15 files not used for tuning
 
-Whoever tunes on the files of a benchmark can end up good at those files alone. So 15 others were picked before the last round of tuning, and not looked at until it was over: 9 JSON files of [simdjson-data](https://github.com/simdjson/simdjson-data), and a web page, a list of URLs, two long texts, a protocol buffer and a chess table of [snappy's tests](https://github.com/google/snappy/tree/main/testdata). They are in `results/held-back-node22.txt` and `-node24.txt`, and `--held-back` races them.
+Whoever tunes on the files of a benchmark can end up good at those files alone. So here are 15 others, picked before an earlier round of tuning. No version was tuned on them, though they have been raced several times since: 9 JSON files of [simdjson-data](https://github.com/simdjson/simdjson-data), and a web page, a list of URLs, two long texts, a protocol buffer and a chess table of [snappy's tests](https://github.com/google/snappy/tree/main/testdata). They are in `results/held-back-node22.txt` and `-node24.txt`, and `--held-back` races them.
 
-`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself. It was made with Blood 0.0.22.
+`results/pieces-node24.txt` has the first 8 MiB of six files in pieces of 1, 4, 16 and 64 KiB, each compressed by itself.
 
 ## Again
+
+The tables were made with `--rounds=3 --processes=5`, those for streams and pieces with 3 processes.
 
 ```sh
 node bench/race/corpus.js corpus                   # 227 MB, checked by SHA-256
