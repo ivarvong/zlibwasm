@@ -14,6 +14,8 @@ const module = Opened.module(), rounds = (n) => (round) => round === n;
 
 test('random calls fare the same on an inflater with a past', async () => { await campaign(1, Opened.from(module), Opened.from(module), rounds(60)); });
 
+test('nor on one whose memory has grown', async () => { await campaign(4, Opened.from(module, 3), Opened.from(module, 3), rounds(40)); });
+
 test('and no stream reads a byte that it has not written', async () => { await campaign(2, new Opened(boundsChecked().wasm), Opened.from(module), rounds(10)); });
 
 /** Matches that start before their own stream, every way there is to take them: throws if one gets through. */

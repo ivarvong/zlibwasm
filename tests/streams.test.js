@@ -74,6 +74,7 @@ test('instances are used again, however a stream or a call ends, and 16 are kept
       await Promise.all(streams.map(({ writer }) => writer.write(compressed.zlib.subarray(0, 1))));
       await Promise.all(streams.map(({ reader }) => reader.cancel()));
     };
+    inflateSync(zlib.deflateSync(Buffer.alloc(200000), { level: 0 }), 'zlib'); // so there is one with more memory
     await together(21); // now 16 are idle
     made = 0;
     for (let i = 0; i < 5; i++) {

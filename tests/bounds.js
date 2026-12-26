@@ -21,7 +21,7 @@ const CLENS = [c.CLENS, 32], STEP = [c.STEP, 16], CRC = [c.CRC, 8192], PERM = [c
 const CODES = [c.CODES, 4 << 7], LTAB = [c.LTAB, 4 * 4388], DTAB = [c.DTAB, 4 * 402], FLTAB = [c.FLTAB, 4 << 9], FDTAB = [c.FDTAB, 4 << 8], TABLES = [CODES, LTAB, DTAB, FLTAB, FDTAB];
 const FIRST = [c.LTAB, 4 * c.LFIRST], LITERALS = [c.LTAB, 4 * c.LFIRST + 32], LITERALSL = [c.LTAB, 4 * c.LFIRST + 64]; // $fast takes 32 bytes from there and $fastl 64, of which one or two count
 const LENS = [c.LENS, 316 + 15]; // the last run may store 15 bytes too many
-const IN = [c.IN, c.IN_SIZE], WB = [c.WB, c.WLIMIT - c.WB];
+const IN = [c.IN, c.IN_SIZE], WB = [c.WB, c.MOST * 65536 - c.WB]; // it ends where memory does, and behind that there is a trap
 
 /** $fastw and $fastl may do what $fast may, unless they have a line of their own. */
 const find = (of, name) => of[name] ?? of[name.replace(/^fast[wl] /, 'fast ')];
@@ -111,7 +111,7 @@ export function boundsChecked(policy = POLICY, wat = source) {
   const func = (name, params, ...result) => parse(`(import "check" "${name}" (func $${name} (param ${params}) ${result}))`)[0];
   module.splice(2, 0, func('check', 'i32 i32 i32 i32', '(result i32)'), func('copy', 'i32 i32 i32 i32'), func('fill', 'i32 i32 i32 i32'));
 
-  const stats = { checked: 0 }, written = new Uint8Array(c.WLIMIT).fill(1);
+  const stats = { checked: 0 }, written = new Uint8Array(c.MOST * 65536).fill(1);
   let memory, exports;
   const rules = places.map((name) => find(policy, name) ?? policy[name.split(' ')[0]] ?? [[], []]), needs = places.map((name) => find(NEEDS, name) ?? Infinity);
   const allow = (at, size, which, write) => {
@@ -139,6 +139,7 @@ export function boundsChecked(policy = POLICY, wat = source) {
   exports.init();
   const { ip, iend, fixed } = exports, wasm = {
     ...exports,
+    grow(pages) { const rc = exports.grow(pages); memory = undefined; return rc; },
     commit(n) { const at = iend.value, rc = exports.commit(n); written.fill(1, at, iend.value); return rc; },
     start(...args) {
       const rc = exports.start(...args);

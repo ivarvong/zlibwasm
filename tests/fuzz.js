@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Inflater, crc32, inflateSync } from '../lib/index.js';
 import { check } from './check.js';
 import { random, randomCase, widest } from './streams.js';
+import { checkWhole } from './whole.js';
 
 const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? otherwise;
 const seconds = Number(option('seconds', 60)), seed = Number(option('seed', 1));
@@ -20,7 +21,7 @@ const end = Date.now() + seconds * 1000;
 do {
   const c = randomCase(r);
   let verdict;
-  try { verdict = check(r, inflater, c); } catch (error) {
+  try { verdict = check(r, inflater, c); checkWhole(r, c); } catch (error) {
     console.error(`seed ${seed}, stream ${count.streams}, ${c.format}: ${c.data.toString('hex').slice(0, 2000)}`);
     throw error;
   }

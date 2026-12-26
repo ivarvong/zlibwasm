@@ -107,6 +107,33 @@ test('an error stays, the cursor stays in the input region, and every number is 
   }
 });
 
+test('memory grows when it is told to, and then the output stays where it is until the window has to move, and before that place for good', () => {
+  const plain = random(5).bytes(700000), data = zlib.deflateRawSync(plain, { level: 0 });
+  for (const pages of [1, 2, 5]) {
+    const wasm = /** @type {any} */ (new WebAssembly.Instance(module).exports);
+    assert.deepEqual([wasm.grow(c.MOST - 2), wasm.memory.buffer.byteLength, wasm.grow(pages)], [0, c.PAGES * 65536, 1]);
+    const { buffer } = wasm.memory, memory = Buffer.from(buffer), result = new Uint32Array(buffer, c.RES, 10), cycle = buffer.byteLength - c.WHIST - c.OUTCAP, starts = [];
+    assert.equal(buffer.byteLength, (3 + pages) * 65536);
+    wasm.start(FORMATS.raw, Infinity, 0, 0);
+    let at = 0, made = 0, rc, end = c.WB;
+    do {
+      const n = Math.min(wasm.begin(), data.length - at);
+      memory.set(data.subarray(at, at + n), result[1]);
+      wasm.commit(n);
+      at += n;
+      rc = wasm.step(65536);
+      if (result[2] !== end) { assert(buffer.byteLength - end < c.SLIDE); assert.equal(result[2], cycle + c.WHIST); }
+      starts.push(result[2]);
+      end = result[3];
+      assert(plain.subarray(made, made += result[3] - result[2]).equals(memory.subarray(result[2], result[3])));
+    } while (rc !== c.DONE);
+    assert(starts.filter((start) => start === cycle + c.WHIST).length > 2);
+    assert(plain.subarray(0, cycle - c.WB).equals(memory.subarray(c.WB, cycle)));
+  }
+  const { grow, memory } = /** @type {any} */ (new WebAssembly.Instance(module).exports);
+  assert.deepEqual([grow(c.MOST - c.PAGES), memory.buffer.byteLength, grow(1)], [1, 192 * 1024 + 2 ** 23, 0]);
+});
+
 test('counters, limits and the size in a gzip trailer beyond 4 GiB', () => {
   // The output: 256 times one unit of 16 MiB of zeros, which ends in a full flush, and a bit more.
   const unit = zlib.deflateRawSync(Buffer.alloc(2 ** 24), { finishFlush: zlib.constants.Z_FULL_FLUSH }), tail = zlib.deflateRawSync(Buffer.alloc(12345));

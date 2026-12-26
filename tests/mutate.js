@@ -39,7 +39,7 @@ const option = (name, otherwise) => process.argv.find((a) => a.startsWith(`--${n
 const SKIP = 'numbers in the README|types in lib/|are the same code|the corpus takes every path';
 const TARGETS = {
   wat: { file: 'src/inflate.wat', mutants: watMutants, tests: ['steps', 'rounds', 'work', 'corpus', 'entries', 'buffers', 'format', 'checksums', 'states', 'rfc', 'module', 'tables', 'random'] },
-  js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'orders', 'streams', 'leftovers', 'work', 'module'] },
+  js: { file: 'lib/zlibwasm.js', mutants: jsMutants, tests: ['steps', 'errors', 'buffers', 'package', 'format', 'callers', 'lives', 'orders', 'streams', 'leftovers', 'random', 'work', 'module'] },
   entry: { file: 'lib/index.js', mutants: jsMutants, tests: ['streams', 'package', 'callers'] },
   workerd: { file: 'lib/workerd.js', mutants: jsMutants, tests: ['package'] },
   asm: { file: 'tools/wat.js', mutants: jsMutants, tests: ['wat', 'binary', 'package', 'tables', 'random'] },

@@ -20,6 +20,7 @@
 ;;
 ;; One linear memory of 3 pages. It cannot grow. Offsets are in bytes.
 (@const PAGES     3)
+(@const MOST      131)       ;; after $grow: 8 MiB more
 
 ;; Literal and length codes of up to LROOT bits, and distance codes of up to
 ;; DROOT, are decoded with one lookup, longer ones with two. A table that $join has
@@ -107,8 +108,10 @@
 (@const REPEAT    0x40000)   ;; in CODES
 (@const ONEBIT    0x101)     ;; one bit more in the code; but for literals
 
-;; The decoder keeps output linear: bytes go to $wp in WB..WLIMIT, and when
-;; less than SLIDE bytes of room are left the last 32 KiB move down to WB.
+;; The decoder keeps output linear: bytes go to $wp in WB..$wend, and when less
+;; than SLIDE bytes of room are left the last 32 KiB move down, to WHIST+OUTCAP
+;; below $wend. That is WB, unless $grow has made more room: then what lies
+;; before that place stays there.
 (@const SLIDE     1024)
 ;; The fast loop runs while 8 input bytes and FASTOUT bytes of room are left.
 ;; One round writes at most three matches of 64 bytes, and one of 258 bytes in
@@ -183,7 +186,7 @@
 (@const ST_DONE   20)
 
 (module $inflate
-  (memory (export "memory") PAGES PAGES)
+  (memory (export "memory") PAGES MOST)
   (global (export "result") i32 (i32.const RES))
 
   (data (i32.const ORDER) "\10\11\12\00\08\07\09\06\0a\05\0b\04\0c\03\0d\02\0e\01\0f")
@@ -207,6 +210,7 @@
   (global $bb    (mut i64) (i64.const 0))         ;; bit buffer, next bit lowest
   (global $bc    (mut i32) (i32.const 0))         ;; bits in it; those above are zero
   (global $wp    (mut i32) (i32.const WB))        ;; write position
+  (global $wend  (mut i32) (i32.const WLIMIT))    ;; end of the room for output, and of memory
   (global $ck    (mut i32) (i32.const WB))        ;; output before it is in $check and $tout
   (global $lmask (mut i32) (i32.const 0))         ;; index mask of LTAB
   (global $trial (mut i32) (i32.const 0))         ;; bytes until $join goes over the tables of this block; 0 if it has
@@ -224,6 +228,13 @@
   (global $ghcrc (mut i32) (i32.const 0))         ;; gzip: CRC-32 of the header, inverted
 
   ;; ==== 2. input region ===================================================
+
+  ;; Make so many pages more room for output. Returns 0 if they are not to be had,
+  ;; and else 1: then all views of the memory from before are gone.
+  (func (export "grow") (param $pages i32) (result i32)
+    (if (i32.eq (memory.grow (local.get $pages)) (i32.const -1)) (then (return (i32.const 0))))
+    (global.set $wend (i32.shl (memory.size) (i32.const 16)))
+    (i32.const 1))
 
   ;; Move unread input to the start of the region; returns the free space
   ;; behind it. The host then writes at RES[1] and calls commit.
@@ -1565,7 +1576,7 @@
   ;;
   ;; What holds throughout, and keeps every access in its region:
   ;;   I1  IN <= $ip <= $iend <= IN_END
-  ;;   I2  WB <= $wp <= $stop <= $oend <= WLIMIT outside the fast loop
+  ;;   I2  WB <= $wp <= $stop <= $oend <= $wend outside the fast loop
   ;;   I3  bits of $bb at and above $bc are zero outside the fast loop
   ;;   I4  a match starts at $wp - $dist >= WB: that is checked when the
   ;;       distance is known, and a slide leaves 32 KiB, the largest distance
@@ -1582,15 +1593,15 @@
     (if (i32.or (global.get $err) (i32.eq (global.get $st) (i32.const ST_DONE)))
       (then (call $report (local.get $wp)) (return (global.get $err))))
     ;; Slide. The host has taken the last output, and room < SLIDE means that
-    ;; more than WHIST bytes are there, so the source lies inside WB.
-    (if (i32.gt_u (local.get $wp) (i32.const WLIMIT-SLIDE))
+    ;; more than WHIST bytes are there, so the source lies behind the target.
+    (if (i32.gt_u (local.get $wp) (i32.sub (global.get $wend) (i32.const SLIDE)))
       (then
-        (memory.copy (i32.const WB) (i32.sub (local.get $wp) (i32.const WHIST)) (i32.const WHIST))
-        (local.set $wp (i32.const WB+WHIST))
+        (memory.copy (i32.sub (global.get $wend) (i32.const WHIST+OUTCAP)) (i32.sub (local.get $wp) (i32.const WHIST)) (i32.const WHIST))
+        (local.set $wp (i32.sub (global.get $wend) (i32.const OUTCAP)))
         (global.set $ck (local.get $wp))))
     (local.set $wp0 (local.get $wp))
     (local.set $budget (i32.add (call $min (i32.sub (local.get $budget) (i32.const 1)) (i32.const 0xfffffff)) (i32.const 1)))
-    (local.set $oend (call $min (i32.add (local.get $wp) (local.get $budget)) (i32.const WLIMIT)))
+    (local.set $oend (call $min (i32.add (local.get $wp) (local.get $budget)) (global.get $wend)))
     ;; $limit: where the output limit falls, if within reach
     (local.set $limit (i32.const -1))
     (if (i64.lt_u (local.tee $room (i64.sub (global.get $limit) (global.get $tout))) (i64.const 0x10000000))
@@ -1888,7 +1899,7 @@
           ;; If $fast has no room because this is the end of memory, not of the budget, the
           ;; rest is for the next step: that slides first, $wp is far enough for it, and is fast again.
           (local.set $rc (i32.const MORE))
-          (br_if $out (i32.gt_u (local.get $wp) (i32.const WLIMIT-FASTOUT)))
+          (br_if $out (i32.gt_u (local.get $wp) (i32.sub (global.get $wend) (i32.const FASTOUT))))
 
           ;; careful path: one symbol, or a match, using only bits that are really there
           (local.set $e (call $decode (i32.const LTAB) (local.get $e) (local.get $bc)))

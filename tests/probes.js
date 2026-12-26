@@ -27,6 +27,7 @@ const cell = (i) => `(i32.const ${PAGE + 4 * i})`, add = (at, n) => `(i32.store 
 const HELPERS = `
   (func $copy (param $to i32) (param $from i32) (param $n i32) ${add(cell(1), '(local.get $n)')} (memory.copy (local.get $to) (local.get $from) (local.get $n)))
   (func $fill (param $to i32) (param $byte i32) (param $n i32) ${add(cell(1), '(local.get $n)')} (memory.fill (local.get $to) (local.get $byte) (local.get $n)))
+  (func $grow! (param $pages i32) (result i32) (select (i32.const ${c.PAGES}) (i32.const -1) (i32.eqz (local.get $pages)))) ;; as if, or our page would move
   (func $state (param $st i32) (result i32) (local $at i32)
     (local.set $at (i32.add ${cell(PAIRS)} (i32.shl (i32.add (i32.mul (i32.load ${cell(0)}) (i32.const ${STATES})) (local.get $st)) (i32.const 2))))
     ${add('(local.get $at)', '(i32.const 1)')} (i32.store ${cell(0)} (local.get $st)) (local.get $st))
@@ -94,7 +95,8 @@ function instrument() {
     if (/^(block|loop|if|br.*|return)$/.test(op)) throw new Error(`line ${node.line}: ${op} inside an expression`);
     if (!FREE.test(op)) probes[here].ops++;
     if (op === 'select') return like(node, op, out[0], out[1], COMPARES.test(args[2][0]) ? out[2] : answers(node, out[2], args[2]));
-    if (/^memory\./.test(op)) return like(node, 'call', op.replace('memory.', '$'), ...out);
+    if (op === 'memory.size') return like(node, 'i32.const', String(c.PAGES)); // the page behind is ours
+    if (/^memory\./.test(op)) return like(node, 'call', op === 'memory.grow' ? '$grow!' : op.replace('memory.', '$'), ...out);
     if (!COMPARES.test(op)) return like(node, op, ...out);
     let compared = like(node, op, ...out);
     if (out.length === 2) {

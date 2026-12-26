@@ -300,7 +300,7 @@ test('no byte of the output is one that nobody has written', () => {
 
 /** The library as it is before its first call, and without anything it may have kept. @param {string} name @returns {Promise<typeof import('../lib/index.js')>} */
 async function anew(name) {
-  const library = await import(new URL(`../lib/zlibwasm.js?${name}`, import.meta.url).href);
+  const library = await import(`../lib/zlibwasm.js?${name}`);
   library.provide(() => new WebAssembly.Module(fs.readFileSync(new URL('../lib/inflate.wasm', import.meta.url))));
   return library;
 }

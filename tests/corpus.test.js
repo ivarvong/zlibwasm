@@ -17,8 +17,8 @@ test('the corpus takes every path', () => {
   const note = () => hits.forEach((n, i) => { if (n) taken.add(i); });
   note(); // what making an instance does
   subject.clear();
-  // the Inflater never asks for the first three, and the search has no need of the last
-  assert.deepEqual([exports.commit(65537), exports.skip(1), exports.start(3, 0, 0, 0), exports.skip(0)], [-60, -60, -60, 0]);
+  // the Inflater never asks for the first three, and the search has no need of the others
+  assert.deepEqual([exports.commit(65537), exports.skip(1), exports.start(3, 0, 0, 0), exports.skip(0), exports.grow(65536), exports.grow(0)], [-60, -60, -60, 0, 0, 1]);
   note();
   for (const input of corpus) { behaviour(subject, input, () => {}); note(); }
   assert.deepEqual(probes.filter(({ near }, i) => !near && !taken.has(i)).map(({ name }) => name), []);

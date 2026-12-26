@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import { constants } from '../tools/wat.js';
 import { random } from './streams.js';
 
 const given = /** @type {any} */ (globalThis), Real = Uint8Array, wasm = new WebAssembly.Module(fs.readFileSync(new URL('../lib/inflate.wasm', import.meta.url)));
@@ -13,8 +14,8 @@ const typed = Object.getPrototypeOf(Uint8Array.prototype), full = () => new Rang
  * A library of its own, where every operation that an engine may refuse for want of stack or memory first asks `world.at`.
  * New memory is full of 0xee, and `soil` fills what is kept with 0xdd.
  */
-async function world() {
-  const it = { count: 0, fails: -1, where: '', armed: false, after: false, done: /** @type {string[]} */ ([]), kept: /** @type {any} */ (undefined) };
+async function world(name = '') {
+  const it = { count: 0, fails: -1, where: '', armed: false, after: false, done: /** @type {string[]} */ ([]), kept: /** @type {any} */ (undefined), memories: /** @type {any[]} */ ([]) };
   /** @param {string} what @param {() => any} run */
   const at = (what, run) => {
     if (!it.armed) return run();
@@ -26,7 +27,7 @@ async function world() {
     if (fails) throw full();
     return result;
   };
-  const library = await import(new URL(`../lib/zlibwasm.js?leftovers`, import.meta.url).href);
+  const library = await import(`../lib/zlibwasm.js?leftovers${name}`);
   library.provide(() => wasm);
   const { WeakRef: Ref, Buffer: { allocUnsafeSlow } } = given, { Instance } = WebAssembly, owners = [[typed, 'set'], [typed, 'subarray'], [typed, 'slice'], [Buffer.prototype, 'subarray'], [Array.prototype, 'push'], [Array.prototype, 'pop']];
   const own = owners.map(([owner, key]) => Object.getOwnPropertyDescriptor(owner, key));
@@ -38,6 +39,7 @@ async function world() {
   const Watched = /** @type {any} */ (class {
     constructor(/** @type {any[]} */ ...args) {
       const { exports } = at('new Instance', () => Reflect.construct(Instance, args));
+      it.memories.push(exports.memory);
       this.exports = Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value === 'function' ? (/** @type {any[]} */ ...args) => at(name, () => value(...args)) : value]));
     }
   });
@@ -66,10 +68,14 @@ async function world() {
       arm();
       try { return { result: call() }; } catch (error) { return { error }; } finally { disarm(); }
     },
-    soil() { for (const block of it.kept ?? []) block?.fill(0xdd); },
+    soil() {
+      for (const block of it.kept ?? []) block?.fill(0xdd);
+      for (const { buffer } of it.memories) new Real(buffer).fill(0xdd, WB); // window and output
+    },
   };
 }
 
+const { WB, MOST } = constants(fs.readFileSync(new URL('../src/inflate.wat', import.meta.url), 'utf8'));
 const { library, it, run, soil } = await world(), r = random(77), SIZES = [0, 1, 300, 56 * 1024 - 1, 65535, 65536, 65537, 131072, 200000, 2 ** 20 + 1];
 /** What is in it says whose it is: half of all bytes belong to one side, and half to the other. */
 const text = (/** @type {number} */ size, /** @type {number} */ side) => Buffer.alloc(size, r.bytes(1 + r(5000)).map((byte) => (byte & 0x5f) | side));
@@ -147,6 +153,47 @@ test('and it did so in every kind of operation', () => {
   for (const place of ['set', 'subarray', 'slice', 'push', 'pop', 'allocUnsafeSlow', 'deref', 'begin', 'commit', 'skip', 'start', 'step', 'crc32', 'adler32']) assert(seen.has(place), place);
 });
 
+test('a call that breaks off while the memory grows leaves an inflater that is whole, or none', async () => {
+  const plain = text(3e6, 0x80), data = zlib.deflateSync(plain, { level: 0 }), other = text(3e6, 0), next = zlib.deflateSync(other, { level: 0 });
+  const first = await world('?'), { count } = (first.run(() => first.library.inflateSync(data, 'zlib')), first.it), { done } = first.it;
+  const places = done.flatMap((/** @type {string} */ what, /** @type {number} */ i) => (what === 'grow' ? [i, i + 1, i + 2, i + 3] : [])).filter((/** @type {number} */ i) => i < count);
+  assert(places.length >= 12, done.join());
+  for (const i of places) for (const after of [false, true]) {
+    const { library, run, soil, it } = await world(`${i}${after}`), { error } = run(() => library.inflateSync(data, 'zlib'), i, after);
+    assert(error instanceof RangeError, `${it.where}`);
+    for (const [input, expected] of [[next, other], [data, plain], [next, other]]) { soil(); check(run(() => library.inflateSync(input, 'zlib').output), expected, `after ${it.where} (${i})`); }
+  }
+});
+
+test('nor does memory grow for more than the limit allows', async () => {
+  const { library, it, run } = await world('limits'), data = zlib.deflateSync(text(3e6, 0), { level: 0 }), most = () => Math.max(...it.memories.map(({ buffer }) => buffer.byteLength)), mebibyte = 2 ** 20;
+  check(run(() => library.inflateSync(data, 'zlib', { maxOutput: 100000 })), 'OUTPUT_LIMIT', 'a limit within the first 192 KiB and what they grow by');
+  assert(most() <= 192 * 1024 + mebibyte, `${most()}`);
+  run(() => library.inflateSync(data, 'zlib', { maxOutput: 2.5 * mebibyte }));
+  assert.equal(most(), 192 * 1024 + 3 * mebibyte);
+});
+
+test('where the memory may not grow, or not as far, the output is the same', async () => {
+  const { Instance } = WebAssembly, plain = text(MOST * 65536 + 7, 0), data = zlib.deflateSync(plain), short = zlib.deflateSync(plain.subarray(0, 3e6), { level: 0 });
+  for (const times of [0, 1, 3, 7]) {
+    const { library } = await world(`refused${times}`);
+    let left = times;
+    WebAssembly.Instance = /** @type {any} */ (class { constructor(/** @type {any[]} */ ...args) { const { exports } = Reflect.construct(Instance, args); this.exports = { ...exports, grow: (/** @type {number} */ pages) => (left-- > 0 ? exports.grow(pages) : 0) }; } });
+    try {
+      for (const [input, expected] of /** @type {[Buffer, Buffer][]} */ ([[data, plain], [short, plain.subarray(0, 3e6)], [data, plain]])) assert(expected.equals(library.inflateSync(input, 'zlib').output), `after ${times}`);
+    } finally { WebAssembly.Instance = Instance; }
+  }
+});
+
+test('nor does output that is larger than what the memory of the module grows to', () => {
+  const size = MOST * 65536 + 5;
+  for (const side of [0x80, 0, 0x80, 0]) for (const [name, call, expected] of calls(size, side).filter(([name]) => /^(plain|followed|offset|a limit|cut|turned|two members)$/.test(name))) {
+    soil();
+    check(run(call), expected, name);
+  }
+  assert(it.memories.some(({ buffer }) => buffer.byteLength === MOST * 65536));
+});
+
 test('a view that lies about its length gets nothing but its own bytes', () => {
   // 4,000 bytes stored, but none of them are there: what is behind the header in the inflater is what was there before
   const header = [1, 0xa0, 0x0f, 0x5f, 0xf0], secret = zlib.deflateSync(text(60000, 0x80), { level: 0 }), lying = (/** @type {Uint8Array} */ view) => Object.defineProperty(view, 'length', { value: 4005 });
@@ -186,7 +233,7 @@ test('a call from inside another one has blocks of its own', () => {
 
 test('no more than 32 MiB are kept', () => {
   const { inflateSync } = library, size = () => it.kept.reduce((/** @type {number} */ sum, /** @type {Uint8Array} */ block) => sum + block.length, 0), data = (/** @type {number} */ n) => zlib.deflateSync(Buffer.alloc(n));
-  for (const [n, kept] of [[2 ** 25, 2 ** 25], [2 ** 26, 2 ** 25]]) {
+  for (const [n, kept] of [[2 ** 25, 3 * 2 ** 23], [2 ** 26, 3 * 2 ** 23]]) { // and 8 MiB in the module
     it.kept = undefined;
     assert.equal(run(() => inflateSync(data(n), 'zlib', { maxOutput: Infinity })).result.output.length, n);
     assert.equal(size(), kept);

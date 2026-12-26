@@ -207,6 +207,7 @@ It needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4 or later) and a li
 
 A stream takes its 192 KiB with its first input and gives them back at its end. Its JavaScript objects are some 15 KB more. So limit how many streams strangers can keep open:
 
+- `inflateSync` keeps some memory for its next call, however many streams there are: up to 16 idle instances of 192 KiB, and one that grows by up to 8 MiB when more than 16 KiB of input come without an `expectedSize`.
 - In a Worker an isolate has 128 MiB. Some 600 open streams use that up, and then requests can fail.
 - In Node, memories reserve address space: Node 22 gave out about 13,000 of them per process here, and Node 24 about 16,000.
 
@@ -214,7 +215,7 @@ Two more things to know in a Worker: a stream belongs to the request that made i
 
 ## Check it
 
-`src/inflate.wat` is the whole decoder, 2,010 lines of commented WebAssembly text. `tools/wat.js`, an assembler in 391 lines, turns it into `lib/inflate.wasm` instruction for instruction, and [WABT](https://github.com/WebAssembly/wabt) makes the same bytes. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, why no access leaves its region, where it differs from zlib on purpose, and what the tests do. The main ones:
+`src/inflate.wat` is the whole decoder, 2,020 lines of commented WebAssembly text. `tools/wat.js`, an assembler in 391 lines, turns it into `lib/inflate.wasm` instruction for instruction, and [WABT](https://github.com/WebAssembly/wabt) makes the same bytes. [docs/DESIGN.md](docs/DESIGN.md) explains how it works, why no access leaves its region, where it differs from zlib on purpose, and what the tests do. The main ones:
 
 ```sh
 node build.js --check                                # is lib/ what the source says?

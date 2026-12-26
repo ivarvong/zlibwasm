@@ -25,7 +25,7 @@ export class Opened {
     this.globals = exports;
     this.inflater = new Inflater(exports);
     this.memory = Buffer.from(exports.memory.buffer);
-    this.names = Object.keys(exports).filter((name) => exports[name] instanceof WebAssembly.Global && name !== 'result');
+    this.names = Object.keys(exports).filter((name) => exports[name] instanceof WebAssembly.Global && name !== 'result' && name !== 'wend'); // the last is about the memory and not about a stream
     this.image = Buffer.from(this.memory);
     this.initial = this.names.map((name) => exports[name].value);
   }
@@ -34,7 +34,12 @@ export class Opened {
     open(tree[0]);
     return new WebAssembly.Module(assemble(tree));
   }
-  static from(module) { return new Opened(new WebAssembly.Instance(module).exports); }
+  /** With so many pages more, if any. */
+  static from(module, pages = 0) {
+    const { exports } = new WebAssembly.Instance(module);
+    if (pages) assert.equal(exports.grow(pages), 1);
+    return new Opened(exports);
+  }
 
   renew() {
     this.image.copy(this.memory);
@@ -57,7 +62,7 @@ export class Opened {
   /** All that the next `start` must not depend on: everything but constants, unread input and what the host reads. */
   spoil(byte) {
     const { ip, iend } = this.globals;
-    this.#fill(byte, 0, c.WLIMIT, [...CONSTANT, [c.RES, 40], [ip.value, iend.value - ip.value]]);
+    this.#fill(byte, 0, this.memory.length, [...CONSTANT, [c.RES, 40], [ip.value, iend.value - ip.value]]);
     for (const name of this.names) if (name !== 'ip' && name !== 'iend') this.globals[name].value = typeof this.globals[name].value === 'bigint' ? BigInt(byte) * 0x0101010101010101n : byte * 0x01010101 | 0;
     this.globals.fixed.value = 0; // that 1 says the tables are intact
   }
@@ -71,7 +76,7 @@ export class Opened {
     if (at === c.ST_LENS || inside) live.push([c.LENS, 316]); // the careful path looks up there how long the first of two literals is
     if (trial.value) live.push([c.SORTED, 576]);
     if (inside || fixed.value) live.push([c.LTAB, c.FLTAB - c.LTAB]);
-    this.#fill(byte, c.COUNT, c.WLIMIT, [...CONSTANT, ...live]);
+    this.#fill(byte, c.COUNT, this.memory.length, [...CONSTANT, ...live]);
   }
 }
 

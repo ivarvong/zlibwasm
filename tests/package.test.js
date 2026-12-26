@@ -37,13 +37,13 @@ test('the build refuses what it does not understand, and then writes nothing', (
   } finally { fs.rmSync(folder, { recursive: true }); }
 });
 
-test('the module imports nothing and has 192 KiB of memory for good', () => {
+test('the module imports nothing and has 192 KiB of memory, which it only grows when it is told to, by 8 MiB at most', () => {
   assert.deepEqual(WebAssembly.Module.imports(module), []);
-  const { memory } = new WebAssembly.Instance(module).exports, c = constants(read('src/inflate.wat'));
+  const { memory, grow } = new WebAssembly.Instance(module).exports, c = constants(read('src/inflate.wat'));
   assert.equal(memory.buffer.byteLength, 192 * 1024);
-  assert.throws(() => memory.grow(1), RangeError);
-  assert(!/memory\.grow/.test(read('src/inflate.wat')));
   assert.equal(c.WLIMIT, memory.buffer.byteLength); // output to the last byte
+  assert.equal(read('src/inflate.wat').match(/memory\.grow/g)?.length, 1);
+  assert.deepEqual([grow(129), grow(128), memory.buffer.byteLength, grow(1)], [0, 1, (192 + 8192) * 1024, 0]);
 });
 
 test('there are no dependencies', () => {
