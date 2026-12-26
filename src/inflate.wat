@@ -18,7 +18,7 @@
 ;;
 ;; ==== 1. constants ========================================================
 ;;
-;; One linear memory of 3 pages. It cannot grow. Offsets are in bytes.
+;; One linear memory of 3 pages. Only $grow makes it larger. Offsets are in bytes.
 (@const PAGES     3)
 (@const MOST      131)       ;; after $grow: 8 MiB more
 

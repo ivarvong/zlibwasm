@@ -1,4 +1,4 @@
-// node bench/race/race.js --corpus=DIR [--libs=DIR] [--only=NAME,...] [--piece=BYTES] [--level=6] [--rounds=5] [--processes=3] [--streams] [--held-back] [--save=DIR]
+// node bench/race/race.js --corpus=DIR [--libs=DIR] [--only=NAME,...] [--piece=BYTES] [--level=6] [--rounds=5] [--processes=3] [--streams] [--held-back] [--each] [--save=DIR]
 // Races this library against others, on the files that corpus.js fetches. The
 // others come from a folder outside this repository; README.md says how to fill
 // it, and has the results. Without --libs there is only Node's own zlib.
@@ -215,6 +215,7 @@ if (process.argv.includes('--child')) {
       if (who === 'zlibwasm') continue;
       const ratios = names.map((name) => median(runs.map((run) => run[group].zlibwasm[name] / run[group][who][name])));
       row('', [...ratios, ...means(ratios), Math.min(...ratios), Math.max(...ratios)]);
+      if (process.argv.includes('--each')) runs.forEach((run, i) => row(`  process ${i + 1}`, names.map((name) => run[group].zlibwasm[name] / run[group][who][name])));
     }
   }
 }
