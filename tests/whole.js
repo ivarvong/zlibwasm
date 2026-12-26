@@ -1,4 +1,4 @@
-// `inflateSync` with much input keeps its output in the module, whose memory grows for that. Here it does so in small
+// `inflateSync` keeps its output in the module, whose memory grows for that. Here it does so in small
 // steps and stops early, so that small streams get to every place where it does something else.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,9 +18,9 @@ export const copies = await Promise.all(Array.from({ length: 10 }, async (_, pag
   };
 }));
 
-/** The stream with something behind it, so that there is much input. It has to fare as zlib says, whatever the memory does. Returns how many bytes it made. */
+/** The stream, at times with something behind it, so that it is cut. It has to fare as zlib says, whatever the memory does. Returns how many bytes it made. */
 export function checkWhole(r, { data, format }) {
-  const input = Buffer.concat([data, r.bytes(16385 + r(9))]), run = (options) => r.pick(copies)((library) => { try { return library.inflateSync(input, format, options); } catch (error) { if (!(error instanceof library.InflateError)) throw error; return { error }; } });
+  const input = Buffer.concat([data, r.bytes(r(2) * 16385 + r(9))]), run = (options) => r.pick(copies)((library) => { try { return library.inflateSync(input, format, options); } catch (error) { if (!(error instanceof library.InflateError)) throw error; return { error }; } });
   const { output, consumed, error } = run(), truth = reference(format === 'gzip' && consumed ? input.subarray(0, consumed) : input, format);
   assert.equal(error ? KIND[error.code] : 'done', truth.kind);
   if (error) return 0;

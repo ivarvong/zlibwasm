@@ -24,9 +24,9 @@ for (const seed of [3, 13]) test(`random streams, with every memory access check
 });
 
 test('random streams with much behind them, in memory that grows by a page at a time and not for long', () => {
-  const r = random(22);
+  const r = random(21);
   let far = 0;
-  for (let i = 0; i < 300; i++) if (checkWhole(r, randomCase(r)) > 100000) far++;
+  for (let i = 0; i < 500; i++) if (checkWhole(r, randomCase(r)) > 100000) far++;
   assert(far > 10, `${far}`); // these leave the first 192 KiB
 });
 

@@ -15,7 +15,7 @@ const typed = Object.getPrototypeOf(Uint8Array.prototype), full = () => new Rang
  * New memory is full of 0xee, and `soil` fills what is kept with 0xdd.
  */
 async function world(name = '') {
-  const it = { count: 0, fails: -1, where: '', armed: false, after: false, done: /** @type {string[]} */ ([]), kept: /** @type {any} */ (undefined), memories: /** @type {any[]} */ ([]) };
+  const it = { count: 0, fails: -1, where: '', armed: false, after: false, done: /** @type {string[]} */ ([]), kept: /** @type {any} */ (undefined), memories: /** @type {any[]} */ ([]), used: new Set() };
   /** @param {string} what @param {() => any} run */
   const at = (what, run) => {
     if (!it.armed) return run();
@@ -40,7 +40,8 @@ async function world(name = '') {
     constructor(/** @type {any[]} */ ...args) {
       const { exports } = at('new Instance', () => Reflect.construct(Instance, args));
       it.memories.push(exports.memory);
-      this.exports = Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value === 'function' ? (/** @type {any[]} */ ...args) => at(name, () => value(...args)) : value]));
+      it.used.add(exports.memory);
+      this.exports = Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value === 'function' ? (/** @type {any[]} */ ...args) => { it.used.add(exports.memory); return at(name, () => value(...args)); } : value]));
     }
   });
   const arm = () => {
@@ -70,7 +71,8 @@ async function world(name = '') {
     },
     soil() {
       for (const block of it.kept ?? []) block?.fill(0xdd);
-      for (const { buffer } of it.memories) new Real(buffer).fill(0xdd, WB); // window and output
+      for (const { buffer } of it.used) new Real(buffer).fill(0xdd, WB); // window and output; the others are full of it since the last time
+      it.used.clear();
     },
   };
 }
@@ -124,12 +126,13 @@ test('no call shows anything of another, or of memory as it was, whatever the si
   assert.equal(new Set(held.map(([{ buffer }]) => buffer)).size, held.length);
 });
 
-const seen = new Set();
+const seen = new Set(), line = zlib.deflateSync(Buffer.alloc(200000, 'a line, ')), grown = () => library.inflateSync(line, 'zlib');
 let broken = 0;
 // in parts, because Bun gives a test five seconds
-for (const [size, parts] of [[300, 6], [200000, 9]]) for (let part = 0; part < parts; part++) test(`a call that breaks off, wherever it may, leaves nothing for the next: ${size} bytes, part ${part}`, () => {
+for (const [size, parts] of [[300, 6], [200000, 12]]) for (let part = 0; part < parts; part++) test(`a call that breaks off, wherever it may, leaves nothing for the next: ${size} bytes, part ${part}`, () => {
   const next = [300, 300, 70000, 70000].flatMap((size) => calls(size, 0));
   for (const [name, call, wanted] of calls(size, 0x80).filter((_, i) => i % parts === part)) {
+    run(grown); // the instance with more memory is there: without it a call does more, and is broken off as well
     run(call);
     run(call); // now nothing is made that is not made each time
     const { count, done } = it, all = Math.min(count, 40), last = [...new Map(done.map((what, i) => [what, i])).values()]; // of each kind
@@ -171,6 +174,17 @@ test('nor does memory grow for more than the limit allows', async () => {
   assert(most() <= 192 * 1024 + mebibyte, `${most()}`);
   run(() => library.inflateSync(data, 'zlib', { maxOutput: 2.5 * mebibyte }));
   assert.equal(most(), 192 * 1024 + 3 * mebibyte);
+});
+
+test('memory grows for output of unknown size however small the input is, and only for that', async () => {
+  const { library, it, run } = await world('small'), plain = Buffer.alloc(300000, 'a line that comes again and again, '), data = zlib.deflateSync(plain), most = () => Math.max(...it.memories.map(({ buffer }) => buffer.byteLength));
+  assert(data.length < 2000);
+  check(run(() => library.inflateSync(data, 'zlib', { expectedSize: plain.length }).output), plain, 'with the size');
+  check(run(() => library.gunzipSync(zlib.gzipSync(plain))), plain, 'gzip');
+  check(run(() => library.inflateSync(zlib.deflateSync(plain.subarray(0, 20000)), 'zlib').output), plain.subarray(0, 20000), 'a small one');
+  assert.equal(most(), 192 * 1024);
+  check(run(() => library.inflateSync(data, 'zlib').output), plain, 'without');
+  assert.equal(most(), 192 * 1024 + 2 ** 20);
 });
 
 test('where the memory may not grow, or not as far, the output is the same', async () => {

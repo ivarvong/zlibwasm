@@ -200,7 +200,7 @@ test('an error that is not about the data comes out as it is', async () => {
   let on = true;
   const failing = (real) => (...args) => { if (on) throw broken; return real(...args); };
   WebAssembly.Instance = class extends Instance { constructor(...args) { super(...args); const { exports } = this; return { exports: { ...exports, step: failing(exports.step), crc32: failing(exports.crc32) } }; } };
-  try { for (const call of [() => gunzipSync(file), () => inflateSync(packed, 'zlib'), () => crc32(text)]) assert.throws(call, (error) => error === broken); } finally { WebAssembly.Instance = Instance; on = false; }
+  try { for (const call of [() => gunzipSync(file), () => inflateSync(packed, 'zlib', { expectedSize: text.length }), () => crc32(text)]) assert.throws(call, (error) => error === broken); } finally { WebAssembly.Instance = Instance; on = false; }
   await free();
   same(gunzipSync(file), text);
 });

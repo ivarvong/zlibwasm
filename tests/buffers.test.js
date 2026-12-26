@@ -306,9 +306,11 @@ async function anew(name) {
 }
 
 test('blocks are kept for the next call, but not from the garbage collector, and are not needed', async () => {
-  const given = /** @type {any} */ (globalThis), { WeakRef: Real } = given, big = Buffer.alloc(3e6, r.bytes(999)), data = zlib.deflateSync(big), other = Buffer.alloc(2e6, r.bytes(999)), more = zlib.deflateSync(other);
-  same(inflateSync(data, 'zlib').output, big);
-  const first = inflateSync(data, 'zlib').output, second = inflateSync(more, 'zlib').output;
+  // a file of two members needs them: its last bytes are the size of the second, which has none
+  const file = (/** @type {Buffer} */ plain) => Buffer.concat([zlib.gzipSync(plain), zlib.gzipSync('')]);
+  const given = /** @type {any} */ (globalThis), { WeakRef: Real } = given, big = Buffer.alloc(3e6, r.bytes(999)), data = file(big), other = Buffer.alloc(2e6, r.bytes(999)), more = file(other);
+  same(gunzipSync(data), big);
+  const first = gunzipSync(data), second = gunzipSync(more);
   same(first, big); // it is not in the blocks
   same(second, other);
   // The first has the memory it is told to keep, the second has always just lost it, and in the third nothing can be kept, as in some Workers.
@@ -320,7 +322,7 @@ test('blocks are kept for the next call, but not from the garbage collector, and
     given.Uint8Array = new Proxy(Plain, { construct(target, args, self) { if (typeof args[0] === 'number') sizes.push(args[0]); return Reflect.construct(target, args, self); } });
     const outputs = [], counts = [];
     try {
-      for (const it of [data, more, zlib.deflateSync(Buffer.alloc(4e6))]) { const before = sizes.length; outputs.push(library.inflateSync(it, 'zlib').output); counts.push(sizes.length - before); }
+      for (const it of [data, more, file(Buffer.alloc(4e6))]) { const before = sizes.length; outputs.push(library.gunzipSync(it)); counts.push(sizes.length - before); }
     } finally { given.WeakRef = Real; given.Uint8Array = Plain; }
     same(outputs[0], big);
     same(outputs[1], other);

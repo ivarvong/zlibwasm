@@ -210,7 +210,7 @@ A stream takes its 192 KiB with its first input and gives them back at its end. 
 - In a Worker an isolate has 128 MiB. Some 600 open streams use that up, and then requests can fail.
 - In Node, memories reserve address space: Node 22 gave out about 13,000 of them per process here, and Node 24 about 16,000.
 
-`inflateSync` keeps memory for its next call. Given more than 16 KiB of input, what follows the stream included, and no `expectedSize`, it decodes in one shared instance, whose memory can grow by up to 8 MiB and never shrinks. There is one of these per process or isolate, however many calls you make. Up to 16 idle instances of 192 KiB stay as well, and up to 24 MiB of blocks until the garbage collector takes them. With an `expectedSize` nothing grows, nor does it in streams, `Inflater` and `gunzipSync`.
+`inflateSync` keeps memory for its next call. Without an `expectedSize`, output of more than some 20 KB is decoded in one shared instance, whose memory can grow by up to 8 MiB and never shrinks. There is one of these per process or isolate, however many calls you make. Up to 16 idle instances of 192 KiB stay as well, and up to 24 MiB of blocks until the garbage collector takes them. With an `expectedSize` nothing grows, nor does it in streams, `Inflater` and `gunzipSync`.
 
 Two more things to know in a Worker: a stream belongs to the request that made it, so don't use it in another; an `Inflater` can be reused. And while the source is silent, `pipeTo` does not notice that its `signal` fires, unless the flag `typescript_implemented_streams` is set; `reader.cancel()` and `writer.abort()` always work.
 

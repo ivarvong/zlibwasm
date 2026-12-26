@@ -47,7 +47,7 @@ export interface Inflated {
   consumed: number;
 }
 
-/** Inflate the one stream that starts at `offset`. Input after it is not an error; `consumed` says where it ends. Given more than 16 KiB of input and no `expectedSize`, it keeps up to 8 MiB of memory for the next call. */
+/** Inflate the one stream that starts at `offset`. Input after it is not an error; `consumed` says where it ends. Without an `expectedSize` it keeps up to 8 MiB of memory for the next call. */
 export function inflateSync(data: Uint8Array | ArrayBufferLike | ArrayBufferView, format: Format, options?: InflateOptions): Inflated;
 
 /**

@@ -192,7 +192,6 @@ export const EQUIVALENT = {
     [/^collect$/, /^[+-]1$/, /^0 in .*memory\.subarray\(0, 0\).* #1$/, 'it is empty'],
     [/^collect$/, /^slice$/, /memory\.subarray\(0, 0\)/, 'the same'],
     [/^collect$/, /^slice$/, /^subarray in first = memory/, 'a copy does as well'],
-    [/^inflateSync$/, /^([+-]1|>=|\+)$/, /^(16384|-|>) in const much/, 'the output is right with either inflater, and where the larger one begins to pay is a matter of taste'],
     [/^multiply$/, /^>>$/, /return product/, 'it is made unsigned at the end'],
   ],
   entry: [
